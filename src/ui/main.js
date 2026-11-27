@@ -4,7 +4,7 @@
 import catalog from "./catalog.data.js";
 import { renderView } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
-import { loadVersionCache, platformFromUserAgent, refreshVersions, saveVersionCache } from "./refresh.js";
+import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -102,9 +102,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) =>
 async function fetchText(url) {
   const response = await fetch(url, { cache: "no-cache" });
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-  const text = await response.text();
-  if (text.length > MAX_MANIFEST_BYTES) throw new Error(`manifest too large: ${url}`);
-  return text;
+  return readCappedText(response, MAX_MANIFEST_BYTES);
 }
 
 async function refreshLater() {

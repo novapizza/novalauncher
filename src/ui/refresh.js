@@ -13,6 +13,38 @@ export function platformFromUserAgent(userAgent) {
   return null;
 }
 
+// Reads a response body as UTF-8 text, never holding more than maxBytes of it:
+// a too-large Content-Length is refused before reading, and the stream is
+// cancelled as soon as the bytes read pass the cap (NOV-002: cap the response).
+export async function readCappedText(response, maxBytes) {
+  const tooLarge = () => new Error(`manifest too large: over ${maxBytes} bytes`);
+  if (Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 export async function refreshVersions(products, { platform, fetchText }) {
   const due = products.filter((p) => p.version.status === "unchecked" && p.version.manifests[platform]);
   const results = await Promise.all(
