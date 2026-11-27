@@ -1,3 +1,5 @@
 node_modules/
 src-tauri/target/
 src-tauri/gen/
+# Scratch file left by an earlier NOV-006 session; not part of the app.
+/probe.mjs
