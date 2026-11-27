@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadVersionCache, platformFromUserAgent, refreshVersions, saveVersionCache } from "./refresh.js";
+import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 
 function released(slug, manifests) {
   return { slug, version: { status: "unchecked", manifests } };
@@ -76,6 +76,64 @@ test("treats a manifest with no readable version as failed", async () => {
   });
 
   assert.deepEqual(result, { versions: {}, failed: ["nmtr"] });
+});
+
+// A body that records how many chunks were pulled and whether it was cancelled.
+function trackedBody(chunks) {
+  const seen = { pulled: 0, cancelled: false };
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        if (seen.pulled === chunks.length) return controller.close();
+        controller.enqueue(encoder.encode(chunks[seen.pulled++]));
+      },
+      cancel() {
+        seen.cancelled = true;
+      },
+    },
+    { highWaterMark: 0 }, // Pull only when the reader asks.
+  );
+  return { stream, seen };
+}
+
+test("reads a manifest body that fits under the byte cap", async () => {
+  assert.equal(await readCappedText(new Response("version: 2.4.1\n"), 100), "version: 2.4.1\n");
+});
+
+test("rejects a manifest whose Content-Length is over the cap without reading the body", async () => {
+  const { stream, seen } = trackedBody(["version: 1.0.0\n"]);
+  const response = new Response(stream, { headers: { "content-length": "101" } });
+
+  await assert.rejects(readCappedText(response, 100), /too large/);
+  assert.equal(seen.pulled, 0);
+  assert.equal(seen.cancelled, true);
+});
+
+test("stops reading and cancels the stream once the body passes the cap", async () => {
+  const { stream, seen } = trackedBody(["a".repeat(60), "b".repeat(60), "c".repeat(60), "d".repeat(60)]);
+
+  await assert.rejects(readCappedText(new Response(stream), 100), /too large/);
+  assert.equal(seen.pulled, 2);
+  assert.equal(seen.cancelled, true);
+});
+
+test("counts the cap in bytes, not in characters", async () => {
+  // 40 characters, 120 bytes in UTF-8.
+  await assert.rejects(readCappedText(new Response("€".repeat(40)), 100), /too large/);
+});
+
+test("keeps characters split across chunks intact", async () => {
+  const bytes = new TextEncoder().encode("v: 1€");
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 4));
+      controller.enqueue(bytes.slice(4));
+      controller.close();
+    },
+  });
+
+  assert.equal(await readCappedText(new Response(stream), 100), "v: 1€");
 });
 
 test("keeps cached versions across launches", () => {
