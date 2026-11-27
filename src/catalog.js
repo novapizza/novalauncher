@@ -1,0 +1,52 @@
+// Turns novasuite's product list (novasuite src/lib/products.ts, read-only)
+// into the launcher's catalog. Only the fields the launcher shows are kept.
+// Slug rule from NOV-002 "Injection safety"; the slug ends up in DOM ids and cache keys.
+const SAFE_SLUG = /^[a-z0-9-]{1,40}$/;
+
+export function toCatalog(products) {
+  return products.filter((p) => SAFE_SLUG.test(p.slug)).map((p) => ({
+    slug: p.slug,
+    name: p.name,
+    group: p.group,
+    badge: p.badge ?? null,
+    blurb: p.blurb,
+    short: p.short,
+    platforms: p.platforms,
+    // novasuite has no launch block yet (NOV-002 gaps G1/G2).
+    launch: { status: "missing" },
+    version: toVersion(p.release),
+    icon: toIcon(p),
+  }));
+}
+
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+
+// novasuite ships no icon files (NOV-002 gap G3): the launcher draws the icon
+// from glyph + hue. Hue values go into CSS, so anything but a hex colour falls
+// back to a monogram.
+function toIcon(p) {
+  const hue = p.hue ?? {};
+  const colours = Object.values(hue);
+  if (!p.glyph || colours.length === 0 || !colours.every((c) => HEX_COLOUR.test(c))) {
+    return { monogram: p.name.charAt(0).toUpperCase() };
+  }
+  return { glyph: p.glyph, hue };
+}
+
+// novasuite only knows the latest version through a network manifest
+// (NOV-002 gap G5). The launcher reads it after first paint, never before.
+function toVersion(release) {
+  if (!release) return { status: "unreleased" };
+  // Only https manifests may be fetched later (NOV-002 "Injection safety").
+  if (!release.baseUrl.startsWith("https://")) return { status: "unavailable" };
+  const manifests = {};
+  for (const [platform, file] of Object.entries(release.manifests)) {
+    manifests[platform] = joinUrl(release.baseUrl, file);
+  }
+  return { status: "unchecked", manifests };
+}
+
+// Same join as novasuite's joinUrl (src/lib/products.ts).
+function joinUrl(baseUrl, assetPath) {
+  return `${baseUrl.replace(/\/+$/u, "")}/${assetPath.replace(/^\/+/, "")}`;
+}
