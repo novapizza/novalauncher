@@ -1,0 +1,225 @@
+// Renders the Stitch screens (stitch_novasuite_app_launcher/*) as HTML strings.
+// Every value from novasuite goes through esc(): text is shown as text, never
+// as HTML (NOV-002 "Injection safety").
+
+const PLATFORM_SHORT = { mac: "Mac", windows: "Win", linux: "Linux", web: "Web" };
+const PLATFORM_FILTERS = [
+  ["mac", "Mac"],
+  ["windows", "Windows"],
+  ["linux", "Linux"],
+  ["web", "Web"],
+];
+const NO_LAUNCH_DATA = "novasuite has no launch data yet (NOV-002 gap G1/G2)";
+
+function esc(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+const titleCase = (text) => text.replace(/\b\w/g, (c) => c.toUpperCase());
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const isReleased = (p) => p.version.status !== "unreleased";
+
+// Glyphs from novasuite src/components/brand/AppIcon.tsx, without its blur
+// filters (too costly at cold start, NOV-002 G3). Drawn in the app's hue.
+const GLYPHS = {
+  braces: (c) =>
+    `<g transform="translate(512 512) scale(1.12) translate(-512 -512)" fill="none" stroke="${c}" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" opacity=".8"><path d="M 342 322 Q 296 322 296 380 L 296 486 Q 296 512 270 512 Q 296 512 296 538 L 296 644 Q 296 702 342 702"/><path d="M 682 322 Q 728 322 728 380 L 728 486 Q 728 512 754 512 Q 728 512 728 538 L 728 644 Q 728 702 682 702"/></g>`,
+  viewfinder: (c) =>
+    `<g fill="none" stroke="${c}" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" opacity=".85"><path d="M250 340 V250 H340"/><path d="M750 250 H774 V340"/><path d="M250 684 V774 H340"/><path d="M684 774 H774 V684"/></g>`,
+  magnifier: (c) =>
+    `<g fill="none" stroke="${c}" stroke-width="30" stroke-linecap="round" opacity=".85"><circle cx="764" cy="694" r="52"/><path d="M802 732 L846 776"/></g>`,
+  branch: (c) =>
+    `<g fill="none" stroke="${c}" stroke-linecap="round" opacity=".85"><path d="M268 742 C 320 700, 360 650, 380 590" stroke-width="30"/><circle cx="244" cy="764" r="36" stroke-width="24"/><path d="M644 470 C 700 490, 744 540, 762 600" stroke-width="30"/><circle cx="776" cy="634" r="36" stroke-width="24"/></g>`,
+  clipboard: (c) =>
+    `<g fill="none" stroke="${c}" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" opacity=".85"><path d="M296 410 V764 Q296 808 340 808 H684 Q728 808 728 764 V410"/><rect x="452" y="200" width="120" height="50" rx="25"/></g>`,
+  diacritic: (c) =>
+    `<g opacity=".9"><path d="M362 232 L418 186 L474 232" fill="none" stroke="${c}" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/><circle cx="512" cy="820" r="26" fill="${c}"/></g>`,
+  pulse: (c) =>
+    `<path d="M200 822 H384 L424 772 L474 872 L524 792 L558 822 H824" fill="none" stroke="${c}" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>`,
+  wire: (c) =>
+    `<g transform="translate(512 515) scale(.88) translate(-512 -515)" fill="none" stroke="${c}" stroke-linecap="round" opacity=".85"><path d="M188 515L340 515" stroke-width="34"/><path d="M684 515L836 515" stroke-width="34"/><circle cx="150" cy="515" r="38" stroke-width="26"/><circle cx="874" cy="515" r="38" stroke-width="26"/></g>`,
+  cloud: (c) =>
+    `<path d="M300 820 H730 C790 820 820 780 820 735 C820 690 785 655 740 655 C735 590 680 545 615 550 C585 500 530 470 470 480 C400 490 355 545 352 610 C290 610 240 655 240 715 C240 775 270 820 300 820 Z" fill="none" stroke="${c}" stroke-width="28" stroke-linejoin="round" opacity=".75"/>`,
+  document: (c) =>
+    `<g fill="none" stroke="${c}" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" opacity=".85"><path d="M220 820 H440 Q462 820 462 798 V492 L370 410 H220 Q196 410 196 434 V798 Q196 820 220 820 Z"/><path d="M370 410 L370 492 L462 492"/><path d="M240 582 H440"/><path d="M240 634 H440"/><path d="M240 686 H340"/></g>`,
+};
+
+function renderIcon(p) {
+  const glyph = p.icon.glyph && Object.hasOwn(GLYPHS, p.icon.glyph) ? GLYPHS[p.icon.glyph] : null;
+  if (!glyph) {
+    const letter = p.icon.monogram ?? p.name.charAt(0).toUpperCase();
+    return `<span class="app-icon monogram" aria-hidden="true">${esc(letter)}</span>`;
+  }
+  const h = p.icon.hue;
+  return (
+    `<svg class="app-icon" data-glyph="${esc(p.icon.glyph)}" viewBox="80 80 864 864" aria-hidden="true">` +
+    `<rect x="100" y="100" width="824" height="824" rx="190" fill="${esc(h.tile)}"/>` +
+    glyph(esc(h.c300)) +
+    `<path d="M418 700L418 330L606 700L606 330" fill="none" stroke="${esc(h.g1)}" stroke-width="80" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `</svg>`
+  );
+}
+
+function status(p, versions) {
+  if (p.version.status === "unreleased") return ["In development", "muted"];
+  if (p.version.status === "unavailable") return ["Version unavailable", "muted"];
+  const latest = versions[p.slug];
+  return [latest ? `Available · v${latest}` : "Available", "available"];
+}
+
+function renderCard(p, versions) {
+  const [statusText, statusClass] = status(p, versions);
+  const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
+  const noLaunch =
+    p.launch.status === "missing"
+      ? `<span class="no-launch" title="${esc(NO_LAUNCH_DATA)}">No launch data</span>`
+      : "";
+  const action = isReleased(p)
+    ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="Open the download page on novasuite">Install</button>`
+    : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
+  return (
+    `<article class="app-card${isReleased(p) ? "" : " upcoming"}" data-slug="${esc(p.slug)}">` +
+    `<div class="card-top">${renderIcon(p)}<div class="pills">${badge}<span class="status-pill ${statusClass}">${esc(statusText)}</span></div></div>` +
+    `<div class="card-body"><div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div>` +
+    `<p class="short">${esc(p.short)}</p></div>` +
+    `<div class="card-foot"><span class="platforms">${esc(p.platforms.map((x) => PLATFORM_SHORT[x] ?? x).join(" · "))}</span>${noLaunch}${action}</div>` +
+    `</article>`
+  );
+}
+
+function matches(p, { filter, query }) {
+  const q = query.trim().toLowerCase();
+  if (q && ![p.name, p.blurb, p.short].some((text) => text.toLowerCase().includes(q))) return false;
+  if (filter === "all") return true;
+  // Installed apps are found by their launch ids, which novasuite does not have yet.
+  if (filter === "installed") return p.launch.status === "installed";
+  if (PLATFORM_FILTERS.some(([id]) => id === filter)) return p.platforms.includes(filter);
+  return p.group === filter;
+}
+
+function summaryLine(products) {
+  const ready = products.filter(isReleased).length;
+  return `${products.length} apps, one family. ${ready} ready to download, ${products.length - ready} on the way.`;
+}
+
+function pill(id, label, active) {
+  return `<button class="filter-pill" type="button" data-filter="${esc(id)}" aria-pressed="${active === id}">${esc(label)}</button>`;
+}
+
+function renderApps({ snapshot, state, versions }) {
+  const { groups, products } = snapshot;
+  const ready = products.filter(isReleased).length;
+  const pills = [
+    pill("all", "All", state.filter),
+    pill("installed", "Installed", state.filter),
+    ...groups.map((g) => pill(g.id, titleCase(g.title), state.filter)),
+    ...PLATFORM_FILTERS.map(([id, label]) => pill(id, label, state.filter)),
+  ].join("");
+
+  const sections = groups
+    .map((g, i) => {
+      const cards = products.filter((p) => p.group === g.id && matches(p, state));
+      if (cards.length === 0) return "";
+      return (
+        `<section class="app-section" data-group="${esc(g.id)}">` +
+        `<div class="section-head"><div><span class="eyebrow">${String(i + 2).padStart(2, "0")} / ${esc(g.title)}</span>` +
+        `<h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
+        `<span class="count">${plural(cards.length, "app")}</span></div>` +
+        `<div class="card-grid">${cards.map((p) => renderCard(p, versions)).join("")}</div></section>`
+      );
+    })
+    .join("");
+
+  let empty = "";
+  if (!sections) {
+    empty =
+      state.filter === "installed"
+        ? `<div class="empty-state">Installed apps can't be detected: ${esc(NO_LAUNCH_DATA)}.</div>`
+        : `<div class="empty-state">No apps match this filter or search.</div>`;
+  }
+
+  return (
+    `<section class="library-head"><div class="library-intro"><span class="eyebrow">01 / All apps library</span>` +
+    `<p class="lead">${esc(summaryLine(products))}</p></div>` +
+    `<div class="stats-card"><span><strong>${products.length}</strong> apps</span><span class="sep">/</span>` +
+    `<span><strong class="accent">${ready}</strong> ready</span></div></section>` +
+    `<div class="filter-bar" role="toolbar" aria-label="Filter apps">${pills}</div>` +
+    sections +
+    empty +
+    footer()
+  );
+}
+
+function footer() {
+  return `<footer class="app-footer"><span>© 2026 Nova Suite · Open source · More tools at coding4pizza.com</span><span class="accent mono">Made by NOVAPIZZA</span></footer>`;
+}
+
+function renderHome({ snapshot }) {
+  const { products } = snapshot;
+  const ready = products.filter(isReleased).length;
+  const upcoming = products.filter((p) => !isReleased(p));
+  return (
+    `<section class="home-grid"><div class="hero"><span class="chip mono">Open source · Cross-platform</span>` +
+    `<h1>Small tools. <span class="accent">Rising stars.</span></h1>` +
+    `<p class="lead">Nova Suite is a family of desktop apps for developers and everyday work. Each one does a single job well.</p>` +
+    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">Explore the apps</button></div>` +
+    `<div class="hero-stats"><div><strong>${products.length}</strong> <span>apps</span></div>` +
+    `<div><strong>${ready}</strong> <span>ready to download</span></div></div></div>` +
+    `<aside class="panel"><h2>On the way</h2>` +
+    (upcoming.length
+      ? upcoming
+          .map((p) => `<div class="news-item"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.blurb)} ${esc(p.short)}</span></div>`)
+          .join("")
+      : `<p class="muted">Every app is released.</p>`) +
+    `</aside></section>` +
+    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">01 / Installed</span><h2>Quick Launch</h2></div></div>` +
+    `<div class="empty-state">Quick Launch lists installed apps, which can't be detected yet: ${esc(NO_LAUNCH_DATA)}.</div></section>` +
+    footer()
+  );
+}
+
+function renderDownloads({ snapshot, versions }) {
+  const rows = snapshot.products
+    .filter(isReleased)
+    .map(
+      (p) =>
+        `<div class="row">${renderIcon(p)}<div class="row-text"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.blurb)}</span></div>` +
+        `<span class="mono">${versions[p.slug] ? `v${esc(versions[p.slug])}` : "not checked yet"}</span></div>`,
+    )
+    .join("");
+  return (
+    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">01 / Downloads &amp; updates</span><h2>Updates</h2></div></div>` +
+    `<div class="empty-state">Updates need each app's installed version. Installed apps can't be found yet: ${esc(NO_LAUNCH_DATA)}.</div></section>` +
+    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">02 / Latest releases</span><h2>Latest versions</h2></div></div>` +
+    `<div class="row-grid">${rows}</div></section>` +
+    footer()
+  );
+}
+
+function renderNews() {
+  return (
+    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">03 / Dispatch</span><h2>News &amp; Changelog</h2></div></div>` +
+    `<div class="empty-state">novasuite has no changelog data yet, so there is nothing to show here.</div></section>` +
+    footer()
+  );
+}
+
+function renderSettings({ themeChoice }) {
+  const option = (value, label) =>
+    `<label class="radio"><input type="radio" name="theme" value="${value}"${themeChoice === value ? " checked" : ""}> ${label}</label>`;
+  return (
+    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">Settings</span><h2>Appearance</h2></div></div>` +
+    `<fieldset class="panel theme-choice"><legend>Theme</legend>${option("system", "Match system")}${option("light", "Light")}${option("dark", "Dark")}</fieldset></section>`
+  );
+}
+
+const VIEWS = { home: renderHome, apps: renderApps, downloads: renderDownloads, news: renderNews, settings: renderSettings };
+
+export function renderView(view, options) {
+  return (Object.hasOwn(VIEWS, view) ? VIEWS[view] : renderApps)(options);
+}

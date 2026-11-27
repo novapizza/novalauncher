@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nova Suite</title>
+    <!-- Sets data-theme before the stylesheet paints anything (no theme flash). -->
+    <script src="boot.js"></script>
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" />
+          <path d="M11 22V10l10 12V10" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div>
+          <span class="brand-name">NOVA SUITE</span>
+          <span class="brand-tag">Small tools. Rising stars.</span>
+        </div>
+      </div>
+      <nav class="nav" aria-label="Main">
+        <button class="nav-item" type="button" data-view="home">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" /></svg>Home
+        </button>
+        <button class="nav-item" type="button" data-view="apps" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v2H5zm6 0h2v2h-2zm6 0h2v2h-2zM5 11h2v2H5zm6 0h2v2h-2zm6 0h2v2h-2zM5 17h2v2H5zm6 0h2v2h-2zm6 0h2v2h-2z" /></svg>All Apps
+        </button>
+        <button class="nav-item" type="button" data-view="downloads">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m-4-4l4 4 4-4M5 19h14" /></svg>Downloads &amp; Updates
+        </button>
+        <button class="nav-item" type="button" data-view="news">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 10h16M10 10v8" /></svg>News &amp; Changelog
+        </button>
+      </nav>
+      <div class="nav nav-bottom">
+        <button class="nav-item" type="button" data-view="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h4m4 0h8M16 5v4M10 15v4" /></svg>Settings
+        </button>
+      </div>
+    </aside>
+    <div class="content">
+      <header class="topbar">
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zm4.7 11.2L20 20" /></svg>
+          <span class="visually-hidden">Search apps</span>
+          <input id="search" type="search" placeholder="Search apps, or press Ctrl+K…" autocomplete="off" spellcheck="false" />
+        </label>
+      </header>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

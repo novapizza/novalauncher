@@ -1,5 +1,7 @@
 // Turns novasuite's product list (novasuite src/lib/products.ts, read-only)
 // into the launcher's catalog. Only the fields the launcher shows are kept.
+import { inferFormat } from "./ui/version.js";
+
 // Slug rule from NOV-002 "Injection safety"; the slug ends up in DOM ids and cache keys.
 const SAFE_SLUG = /^[a-z0-9-]{1,40}$/;
 
@@ -41,7 +43,7 @@ function toVersion(release) {
   if (!release.baseUrl.startsWith("https://")) return { status: "unavailable" };
   const manifests = {};
   for (const [platform, file] of Object.entries(release.manifests)) {
-    manifests[platform] = joinUrl(release.baseUrl, file);
+    manifests[platform] = { url: joinUrl(release.baseUrl, file), format: release.format ?? inferFormat(file) };
   }
   return { status: "unchecked", manifests };
 }

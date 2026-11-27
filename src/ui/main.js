@@ -1,0 +1,129 @@
+// Startup order (NOV-004 recs 1, 3, 8): theme is already set by boot.js; the
+// bundled novasuite snapshot and cached versions are painted first, with no
+// network on that path; versions are refreshed only after first paint.
+import catalog from "./catalog.data.js";
+import { renderView } from "./view.js";
+import { applyThemeChoice, readThemeChoice } from "./theme.js";
+import { loadVersionCache, platformFromUserAgent, refreshVersions, saveVersionCache } from "./refresh.js";
+
+const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
+const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
+const main = document.getElementById("main");
+const search = document.getElementById("search");
+const toast = document.getElementById("toast");
+const storage = openStorage();
+const state = { view: "apps", filter: "all", query: "" };
+let versions = loadVersionCache(storage);
+
+function openStorage() {
+  try {
+    localStorage.getItem("novalauncher.theme");
+    return localStorage;
+  } catch (error) {
+    console.warn("novalauncher: localStorage unavailable, settings last for this session only", error);
+    const data = new Map();
+    return {
+      getItem: (k) => data.get(k) ?? null,
+      setItem: (k, v) => data.set(k, String(v)),
+      removeItem: (k) => data.delete(k),
+    };
+  }
+}
+
+function render() {
+  main.innerHTML = renderView(state.view, {
+    snapshot: catalog,
+    state,
+    versions,
+    themeChoice: readThemeChoice(storage),
+  });
+  for (const item of document.querySelectorAll(".nav-item")) {
+    if (item.dataset.view === state.view) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+}
+
+let toastTimer;
+function showToast(message) {
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toast.hidden = true), 3000);
+}
+
+function go(view) {
+  state.view = view;
+  render();
+  main.scrollTop = 0;
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-view], [data-nav], [data-filter], [data-action]");
+  if (!target) return;
+  if (target.dataset.view || target.dataset.nav) return go(target.dataset.view || target.dataset.nav);
+  if (target.dataset.filter) {
+    state.filter = target.dataset.filter;
+    return render();
+  }
+  if (target.dataset.action === "open-page") {
+    invoke("open_product_page", { slug: target.dataset.slug }).catch((error) => {
+      console.error("novalauncher: open_product_page failed", error);
+      showToast(`Could not open the download page: ${error}`);
+    });
+  }
+});
+
+search.addEventListener("input", () => {
+  state.query = search.value;
+  if (state.view !== "apps") state.view = "apps";
+  render();
+});
+
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    search.focus();
+  }
+});
+
+main.addEventListener("change", (event) => {
+  if (event.target.name !== "theme") return;
+  applyThemeChoice(event.target.value, {
+    storage,
+    root: document.documentElement,
+    prefersDark: matchMedia("(prefers-color-scheme: dark)").matches,
+  });
+});
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+  if (readThemeChoice(storage) === "system") document.documentElement.dataset.theme = event.matches ? "dark" : "light";
+});
+
+async function fetchText(url) {
+  const response = await fetch(url, { cache: "no-cache" });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  const text = await response.text();
+  if (text.length > MAX_MANIFEST_BYTES) throw new Error(`manifest too large: ${url}`);
+  return text;
+}
+
+async function refreshLater() {
+  const platform = platformFromUserAgent(navigator.userAgent);
+  if (!platform) return;
+  const { versions: fresh, failed } = await refreshVersions(catalog.products, { platform, fetchText });
+  if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));
+  if (Object.keys(fresh).length === 0) return;
+  versions = { ...versions, ...fresh };
+  saveVersionCache(storage, versions);
+  render();
+}
+
+render();
+// Two frames: the first frame with the catalog has been painted.
+requestAnimationFrame(() =>
+  requestAnimationFrame(() => {
+    invoke("first_paint").catch((error) => console.error("novalauncher: first_paint failed", error));
+    const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 200));
+    idle(() => refreshLater().catch((error) => console.error("novalauncher: version refresh failed", error)));
+  }),
+);
