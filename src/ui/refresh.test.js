@@ -1,0 +1,97 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadVersionCache, platformFromUserAgent, refreshVersions, saveVersionCache } from "./refresh.js";
+
+function released(slug, manifests) {
+  return { slug, version: { status: "unchecked", manifests } };
+}
+
+const yamlManifest = (url) => ({ url, format: "yaml" });
+
+function fakeStorage(initial = {}) {
+  const data = { ...initial };
+  return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => (data[k] = String(v)) };
+}
+
+test("detects the desktop platform from the webview user agent", () => {
+  assert.equal(platformFromUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"), "windows");
+  assert.equal(platformFromUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"), "mac");
+  assert.equal(platformFromUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15"), "linux");
+  assert.equal(platformFromUserAgent("Mozilla/5.0 (iPhone)"), null);
+});
+
+test("fetches this platform's manifest and reads its latest version", async () => {
+  const fetched = [];
+  const result = await refreshVersions(
+    [released("novapad", { mac: yamlManifest("https://r2.test/mac.yml"), windows: yamlManifest("https://r2.test/win.yml") })],
+    {
+      platform: "windows",
+      fetchText: async (url) => {
+        fetched.push(url);
+        return "version: 2.4.1\n";
+      },
+    },
+  );
+
+  assert.deepEqual(fetched, ["https://r2.test/win.yml"]);
+  assert.deepEqual(result, { versions: { novapad: "2.4.1" }, failed: [] });
+});
+
+test("does not fetch for unreleased apps or apps without a manifest for this platform", async () => {
+  let calls = 0;
+  const result = await refreshVersions(
+    [{ slug: "cirrus", version: { status: "unreleased" } }, released("novafinder", { mac: yamlManifest("https://r2.test/m.yml") })],
+    {
+      platform: "windows",
+      fetchText: async () => {
+        calls++;
+        return "";
+      },
+    },
+  );
+
+  assert.equal(calls, 0);
+  assert.deepEqual(result, { versions: {}, failed: [] });
+});
+
+test("reports a failed manifest fetch and still refreshes the other apps", async () => {
+  const result = await refreshVersions(
+    [released("lumia", { windows: yamlManifest("https://down.test/l.yml") }), released("nmtr", { windows: yamlManifest("https://r2.test/n.yml") })],
+    {
+      platform: "windows",
+      fetchText: async (url) => {
+        if (url.includes("down.test")) throw new Error("offline");
+        return "version: 1.2.0\n";
+      },
+    },
+  );
+
+  assert.deepEqual(result, { versions: { nmtr: "1.2.0" }, failed: ["lumia"] });
+});
+
+test("treats a manifest with no readable version as failed", async () => {
+  const result = await refreshVersions([released("nmtr", { windows: yamlManifest("https://r2.test/n.yml") })], {
+    platform: "windows",
+    fetchText: async () => "not a manifest",
+  });
+
+  assert.deepEqual(result, { versions: {}, failed: ["nmtr"] });
+});
+
+test("keeps cached versions across launches", () => {
+  const storage = fakeStorage();
+
+  saveVersionCache(storage, { novapad: "2.4.1" });
+
+  assert.deepEqual(loadVersionCache(storage), { novapad: "2.4.1" });
+});
+
+test("starts from an empty cache when the stored cache is corrupt", () => {
+  assert.deepEqual(loadVersionCache(fakeStorage({ "novalauncher.versions.v1": "{oops" })), {});
+});
+
+test("drops cached entries with an unsafe slug or version", () => {
+  const stored = JSON.stringify({ novapad: "2.4.1", "../x": "1.0.0", lumia: "<b>1</b>", nmtr: 3 });
+
+  assert.deepEqual(loadVersionCache(fakeStorage({ "novalauncher.versions.v1": stored })), { novapad: "2.4.1" });
+});

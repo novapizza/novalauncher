@@ -65,10 +65,29 @@ test("leaves the version unchecked with its manifest URLs when a release exists 
   assert.deepEqual(entry.version, {
     status: "unchecked",
     manifests: {
-      mac: "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest-mac.yml",
-      windows: "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest.yml",
+      mac: { url: "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest-mac.yml", format: "yaml" },
+      windows: { url: "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest.yml", format: "yaml" },
     },
   });
+});
+
+test("infers the manifest format from the file extension like novasuite does", () => {
+  const [entry] = toCatalog([
+    product({
+      release: { baseUrl: "https://example.test", manifests: { mac: "appcast.xml", windows: "latest.json" } },
+    }),
+  ]);
+
+  assert.equal(entry.version.manifests.mac.format, "appcast");
+  assert.equal(entry.version.manifests.windows.format, "json");
+});
+
+test("uses the manifest format novasuite sets over the file extension", () => {
+  const [entry] = toCatalog([
+    product({ release: { baseUrl: "https://example.test", manifests: { mac: "latest.yml" }, format: "json" } }),
+  ]);
+
+  assert.equal(entry.version.manifests.mac.format, "json");
 });
 
 test("marks a product without a release as unreleased (Cirrus)", () => {

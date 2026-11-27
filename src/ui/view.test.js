@@ -1,0 +1,202 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { renderView } from "./view.js";
+
+const hue = { tile: "#1E1525", c300: "#F0ABFC", c500: "#D946EF", c700: "#A21CAF", g0: "#FAE8FF", g1: "#E879F9", g2: "#C026D3" };
+
+function entry(overrides = {}) {
+  return {
+    slug: "novapad",
+    name: "NovaPad",
+    group: "dev",
+    badge: null,
+    blurb: "The editor.",
+    short: "A fast editor.",
+    platforms: ["mac", "windows", "linux"],
+    launch: { status: "missing" },
+    version: { status: "unchecked", manifests: { windows: { url: "https://r2.test/latest.yml", format: "yaml" } } },
+    icon: { glyph: "braces", hue },
+    ...overrides,
+  };
+}
+
+const groups = [
+  { id: "dev", title: "Developer tools", description: "Edit, version, debug and trace." },
+  { id: "everyday", title: "Everyday utilities", description: "Small helpers for daily work." },
+];
+
+const snapshot = {
+  groups,
+  products: [
+    entry(),
+    entry({ slug: "nmtr", name: "nmtr", platforms: ["mac", "linux"], blurb: "Live network.", short: "Traceroute." }),
+    entry({ slug: "lumia", name: "Lumia", group: "everyday", platforms: ["mac", "windows"], blurb: "Capture & share.", short: "Record your screen." }),
+    entry({ slug: "cirrus", name: "Nova Cirrus", group: "everyday", badge: "Soon", platforms: ["web", "linux"], version: { status: "unreleased" }, icon: { glyph: "cloud", hue } }),
+  ],
+};
+
+function apps(state = {}, versions = {}) {
+  return renderView("apps", { snapshot, state: { filter: "all", query: "", ...state }, versions, themeChoice: "system" });
+}
+
+function cardSlugs(html) {
+  return [...html.matchAll(/<article class="app-card[^"]*" data-slug="([^"]+)"/g)].map((m) => m[1]);
+}
+
+function card(html, slug) {
+  const start = html.indexOf(`data-slug="${slug}"`);
+  assert.notEqual(start, -1, `card ${slug} rendered`);
+  return html.slice(start, html.indexOf("</article>", start));
+}
+
+test("renders one section per novasuite group, in order, with its app count", () => {
+  const html = apps();
+
+  assert.ok(html.indexOf("Developer tools") < html.indexOf("Everyday utilities"));
+  assert.match(html, /02 \/ Developer tools/i);
+  assert.match(html, /03 \/ Everyday utilities/i);
+  assert.equal((html.match(/>2 apps</g) ?? []).length, 2);
+});
+
+test("summarises how many apps are ready and how many are on the way", () => {
+  assert.match(apps(), /4 apps, one family\. 3 ready to download, 1 on the way\./);
+});
+
+test("renders novasuite text as text, never as HTML", () => {
+  const html = renderView("apps", {
+    snapshot: { groups, products: [entry({ name: '<img src=x onerror="alert(1)">', short: "<script>x</script>" })] },
+    state: { filter: "all", query: "" },
+    versions: {},
+    themeChoice: "system",
+  });
+
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
+});
+
+test("filters by novasuite group", () => {
+  assert.deepEqual(cardSlugs(apps({ filter: "everyday" })), ["lumia", "cirrus"]);
+});
+
+test("filters by platform", () => {
+  assert.deepEqual(cardSlugs(apps({ filter: "linux" })), ["novapad", "nmtr", "cirrus"]);
+});
+
+test("matches the search query against name, blurb and short text, ignoring case", () => {
+  assert.deepEqual(cardSlugs(apps({ query: "CAPTURE" })), ["lumia"]);
+  assert.deepEqual(cardSlugs(apps({ query: "traceroute" })), ["nmtr"]);
+  assert.deepEqual(cardSlugs(apps({ query: "nova" })), ["novapad", "cirrus"]);
+});
+
+test("hides a group section with no matching apps", () => {
+  const html = apps({ filter: "web" });
+
+  assert.doesNotMatch(html, /Developer tools/);
+  assert.match(html, /Everyday utilities/);
+});
+
+test("shows an empty state when no app matches", () => {
+  assert.match(apps({ query: "zzz" }), /No apps match/);
+});
+
+test("explains that installed apps cannot be detected without launch data", () => {
+  const html = apps({ filter: "installed" });
+
+  assert.deepEqual(cardSlugs(html), []);
+  assert.match(html, /novasuite has no launch data yet/);
+});
+
+test("marks the active filter pill", () => {
+  const html = apps({ filter: "mac" });
+
+  assert.match(html, /data-filter="mac" aria-pressed="true"/);
+  assert.match(html, /data-filter="all" aria-pressed="false"/);
+});
+
+test("offers Install (the novasuite page), not Launch, while launch data is missing", () => {
+  const html = card(apps(), "novapad");
+
+  assert.match(html, /data-action="open-page" data-slug="novapad"[^>]*>Install</);
+  assert.match(html, /No launch data/);
+  assert.doesNotMatch(html, /data-action="launch"/);
+});
+
+test("shows the cached latest version on the status pill", () => {
+  assert.match(card(apps({}, { novapad: "2.4.1" }), "novapad"), /Available · v2\.4\.1/);
+  assert.match(card(apps(), "nmtr"), />Available</);
+});
+
+test("shows an unreleased app as in development, with no install action", () => {
+  const html = card(apps(), "cirrus");
+
+  assert.match(html, /In development/);
+  assert.match(html, /Soon/);
+  assert.match(html, /<button[^>]*disabled[^>]*>Coming soon</);
+  assert.doesNotMatch(html, /data-action="open-page"/);
+});
+
+test("shows a version-unavailable state when the release cannot be checked", () => {
+  const html = renderView("apps", {
+    snapshot: { groups, products: [entry({ version: { status: "unavailable" } })] },
+    state: { filter: "all", query: "" },
+    versions: {},
+    themeChoice: "system",
+  });
+
+  assert.match(card(html, "novapad"), /Version unavailable/);
+});
+
+test("abbreviates platforms like the design", () => {
+  assert.match(card(apps(), "novapad"), />Mac · Win · Linux</);
+  assert.match(card(apps(), "cirrus"), />Web · Linux</);
+});
+
+test("draws the novasuite glyph icon in the app's hue", () => {
+  const html = card(apps(), "novapad");
+
+  assert.match(html, /<svg[^>]*data-glyph="braces"/);
+  assert.match(html, /fill="#1E1525"/);
+});
+
+test("falls back to a monogram icon when there is no glyph to draw", () => {
+  const html = renderView("apps", {
+    snapshot: { groups, products: [entry({ icon: { monogram: "N" } }), entry({ slug: "x", icon: { glyph: "unknown", hue } })] },
+    state: { filter: "all", query: "" },
+    versions: {},
+    themeChoice: "system",
+  });
+
+  assert.match(card(html, "novapad"), /class="app-icon monogram"[^>]*>N</);
+  assert.match(card(html, "x"), /class="app-icon monogram"[^>]*>N</);
+});
+
+test("home shows suite stats and explains why quick launch is empty", () => {
+  const html = renderView("home", { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "system" });
+
+  assert.match(html, /Small tools\./);
+  assert.match(html, /<strong>4<\/strong>\s*<span>apps<\/span>/);
+  assert.match(html, /<strong>3<\/strong>\s*<span>ready to download<\/span>/);
+  assert.match(html, /Quick Launch/);
+  assert.match(html, /novasuite has no launch data yet/);
+});
+
+test("downloads and news explain which novasuite data is missing", () => {
+  const opts = { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "system" };
+
+  assert.match(renderView("downloads", opts), /installed version/);
+  assert.match(renderView("news", opts), /no changelog/);
+});
+
+test("settings marks the current theme choice", () => {
+  const html = renderView("settings", { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "dark" });
+
+  assert.match(html, /value="dark" checked/);
+  assert.doesNotMatch(html, /value="light" checked/);
+});
+
+test("falls back to the apps library for an unknown view", () => {
+  const opts = { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "system" };
+
+  assert.equal(renderView("nope", opts), renderView("apps", opts));
+});
