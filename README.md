@@ -4,10 +4,31 @@ Desktop launcher for the Nova Suite apps. A Tauri 2 shell with a plain HTML/JS
 window (no UI framework), dark and light themes, and a product list that comes
 from [novasuite](../novasuite) (read-only).
 
+## Install and run
+
+1. Install the requirements listed below (Node.js, Rust and, on Windows, the
+   WebView2 runtime). There are no npm packages to install: the repository has
+   no npm dependencies, so `npm install` is not needed.
+2. From the repository root, start the demo:
+
+   ```sh
+   npm start
+   ```
+
+   The first start compiles the Rust shell in release mode (a few minutes) and
+   then opens the window. Later starts reuse the build and open in about a
+   second.
+
+The product list is already in the repository (`src/ui/catalog.data.js`), so
+the demo runs without the novasuite checkout. The novasuite checkout is only
+needed for `npm run sync` and for the test that compares the snapshot with
+novasuite (that test is skipped when novasuite is not found).
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `npm start` | Builds the release app if needed (`cargo run --release`) and opens it |
 | `npm test` | All tests: `node --test` (UI, catalog, snapshot, measurement helpers), then `cargo test` (Rust shell) |
 | `npm run sync` | Copies novasuite's product list into `src/ui/catalog.data.js`. Set `NOVASUITE_DIR` if novasuite is not a sibling folder |
 | `npm run build` | Release build: `src-tauri/target/release/novalauncher(.exe)` |
@@ -31,12 +52,24 @@ each run from spawning the process to the moment the app prints
 frame with the full catalog has been painted and its buttons work, then quits.
 Runs never overlap.
 
-Output (Windows 11, WebView2, 10 runs):
+Output (Windows 11, WebView2, 20 runs, NOV-007):
 
 ```
-first run       978.8 ms   budget < 1000 ms   PASS
-warm runs (n=9)   min 709.4 · p50 883.8 · p95 1025.1 · max 1025.1 ms   budget p95 < 200 ms   FAIL
+first run       890.7 ms   budget < 1000 ms   PASS
+warm runs (n=19)   min 705.9 · p50 844.3 · p95 986.0 · max 986.0 ms   budget p95 < 200 ms   FAIL
 ```
+
+Results vary a lot between batches on the same machine (another batch right
+after: p50 1000.9 ms, p95 1356.5 ms). Compare p50 values over several batches,
+not single runs.
+
+Where the time goes (measured once with temporary timestamps in `main.rs`,
+not committed): about 600–800 ms from process start until Tauri's `setup`
+hook, which is most likely WebView2 starting (not broken down further); then about 140 ms for the page load;
+then about 10 ms until the first usable frame. The page itself is a small part
+of the total, so changes to the HTML and JS cannot reach the 200 ms target.
+Two tries that did not help and were not kept: `modulepreload` links for the
+JS modules, and a hidden window that is shown after first paint.
 
 - The budget is NOV-004's proposal (cold first paint under 1 s, warm open
   under 200 ms). The 200 ms warm target assumes a resident instance that is
