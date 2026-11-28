@@ -19,6 +19,11 @@ from [novasuite](../novasuite) (read-only).
    then opens the window. Later starts reuse the build and open in about a
    second.
 
+Closing the window hides it; the app keeps running with a tray icon. Starting
+the app again (`npm start`, or the exe) shows the existing window in about
+0.1 s instead of starting a second copy. To quit, right-click the tray icon
+and choose **Quit**. A left click on the tray icon also shows the window.
+
 The product list is already in the repository (`src/ui/catalog.data.js`), so
 the demo runs without the novasuite checkout. The novasuite checkout is only
 needed for `npm run sync` and for the test that compares the snapshot with
@@ -46,36 +51,53 @@ npm run measure            # 10 runs
 npm run measure -- --runs 20
 ```
 
-The script starts the release build with `NOVALAUNCHER_MEASURE=1` and times
-each run from spawning the process to the moment the app prints
-`novalauncher:first-usable-window`. The app prints that line after the first
-frame with the full catalog has been painted and its buttons work, then quits.
-Runs never overlap.
+Quit any running novalauncher first (tray icon > Quit): a start while it runs
+only shows the open window, and the script stops with an error.
 
-Output (Windows 11, WebView2, 20 runs, NOV-007):
+The script starts the release build with `NOVALAUNCHER_MEASURE=1`. With that
+set, the app prints `novalauncher:first-usable-window` each time a frame with
+the full catalog has been painted and its buttons work, then hides its window
+as closing it would.
+
+- **first run:** from spawning the process to the first marker (a new
+  process, so WebView2 has to start).
+- **warm runs:** the exe is started again; the time runs from that spawn
+  until the already running app has shown its window and painted it. The
+  second process hands over and exits. Runs never overlap.
+
+At the end the script ends the resident app.
+
+Output (Windows 11, WebView2, 20 runs, NOV-007 with the resident window):
 
 ```
-first run       890.7 ms   budget < 1000 ms   PASS
-warm runs (n=19)   min 705.9 · p50 844.3 · p95 986.0 · max 986.0 ms   budget p95 < 200 ms   FAIL
+first run       2070.8 ms   budget < 1000 ms   FAIL
+warm runs (n=19)   min 90.0 · p50 105.3 · p95 175.5 · max 175.5 ms   budget p95 < 200 ms   PASS
 ```
 
-Results vary a lot between batches on the same machine (another batch right
-after: p50 1000.9 ms, p95 1356.5 ms). Compare p50 values over several batches,
-not single runs.
+| | first run (new process) | warm open p50 | warm open p95 |
+|---|---|---|---|
+| Before (each start a new process) | 616–1113 ms | 844–1151 ms | 986–9139 ms |
+| After (window shown again), 3 batches of 20 | 2070–3194 ms | 105–122 ms | 176–225 ms |
+| After, 6 single cold runs (`--runs 1`) | 714–1061 ms | – | – |
 
-Where the time goes (measured once with temporary timestamps in `main.rs`,
-not committed): about 600–800 ms from process start until Tauri's `setup`
-hook, which is most likely WebView2 starting (not broken down further); then about 140 ms for the page load;
-then about 10 ms until the first usable frame. The page itself is a small part
-of the total, so changes to the HTML and JS cannot reach the 200 ms target.
-Two tries that did not help and were not kept: `modulepreload` links for the
-JS modules, and a hidden window that is shown after first paint.
+Results vary a lot between batches on the same machine. Compare p50 values
+over several batches, not single runs. The first run swings between about
+0.7 s and 3.2 s here (the 3.2 s run came right after a rebuild); the code
+before the first marker is the same as in the before build apart from
+registering the single-instance plugin and creating the tray icon.
+
+Where the time of a new process goes (measured once with temporary
+timestamps in `main.rs`, not committed): about 600–800 ms from process start
+until Tauri's `setup` hook, which is most likely WebView2 starting (not
+broken down further); then about 140 ms for the page load; then about 10 ms
+until the first usable frame. This is why the warm open reuses the running
+app instead of starting a new one. Two tries that did not help and were not
+kept: `modulepreload` links for the JS modules, and a hidden window that is
+shown after first paint.
 
 - The budget is NOV-004's proposal (cold first paint under 1 s, warm open
-  under 200 ms). The 200 ms warm target assumes a resident instance that is
-  shown again, which this build does not have. Each run here is a new process.
-- "first run" is only the coldest run of the batch. A real cold start needs a
-  reboot first.
+  under 200 ms).
+- "first run" is not a true cold start; that needs a reboot first.
 - The script exits with code 1 when a budget fails.
 
 ## How startup is kept short
@@ -94,6 +116,10 @@ Follows NOV-004 (recommendations 1, 2, 3, 8) and NOV-005:
   A failed fetch keeps the cached value.
 - **One window, one webview.** No UI framework, no web fonts, no background
   services, and no update check on start.
+- **Warm open (NOV-004 rec. 4, option A).** Closing hides the window and the
+  app stays resident. A second start is handed to the running app by
+  `tauri-plugin-single-instance`, which shows the existing window, so WebView2
+  does not start again. The tray icon is how to quit.
 
 ## Product data from novasuite
 

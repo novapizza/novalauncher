@@ -16,4 +16,6 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "=2.7.6", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.7", features = [] }
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
+# Starting the app again shows the window that is already open (warm open).
+tauri-plugin-single-instance = "=2.5.5"
