@@ -1,0 +1,21 @@
+[package]
+name = "novalauncher"
+version = "0.1.0"
+description = "Nova Suite launcher"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[features]
+# Serve the bundled UI (src/ui) from the binary. On by default because the app
+# is built with plain `cargo build`, without the Tauri CLI.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
+# Starting the app again shows the window that is already open (warm open).
+tauri-plugin-single-instance = "=2.5.5"

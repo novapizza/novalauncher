@@ -1,0 +1,12 @@
+{
+  "name": "novalauncher",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "cargo run --release --manifest-path src-tauri/Cargo.toml",
+    "test": "node --test && cargo test --manifest-path src-tauri/Cargo.toml",
+    "sync": "node scripts/sync-novasuite.mjs",
+    "build": "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "measure": "node scripts/measure-startup.mjs"
+  }
+}
