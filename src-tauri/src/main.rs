@@ -163,7 +163,37 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{product_page_url, tray_action, TrayAction};
+    use super::{product_page_url, program_entry, tray_action, TrayAction};
+
+    #[test]
+    fn keeps_an_installed_program_with_its_version_and_folder() {
+        assert_eq!(
+            program_entry(
+                Some("NovaPad 1.6.18".into()),
+                Some("1.6.18".into()),
+                Some(r"C:\Apps\NovaPad".into())
+            ),
+            Some((
+                "NovaPad 1.6.18".into(),
+                "1.6.18".into(),
+                r"C:\Apps\NovaPad".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn keeps_a_program_without_version_or_folder_as_empty_text() {
+        assert_eq!(
+            program_entry(Some("nmtr".into()), None, None),
+            Some(("nmtr".into(), String::new(), String::new()))
+        );
+    }
+
+    #[test]
+    fn skips_an_uninstall_entry_without_a_display_name() {
+        assert_eq!(program_entry(None, Some("1.0".into()), None), None);
+        assert_eq!(program_entry(Some("  ".into()), None, None), None);
+    }
 
     #[test]
     fn tray_show_item_shows_the_window() {
