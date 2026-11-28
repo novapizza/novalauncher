@@ -62,9 +62,37 @@ fn main() {
         .expect("novalauncher failed to start");
 }
 
+/// What a tray menu item does.
+#[derive(Debug, PartialEq, Eq)]
+enum TrayAction {
+    Show,
+    Quit,
+}
+
+/// Maps a tray menu item id to its action.
+fn tray_action(_id: &str) -> Option<TrayAction> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::product_page_url;
+    use super::{product_page_url, tray_action, TrayAction};
+
+    #[test]
+    fn tray_show_item_shows_the_window() {
+        assert_eq!(tray_action("show"), Some(TrayAction::Show));
+    }
+
+    #[test]
+    fn tray_quit_item_quits_the_app() {
+        assert_eq!(tray_action("quit"), Some(TrayAction::Quit));
+    }
+
+    #[test]
+    fn unknown_tray_item_does_nothing() {
+        assert_eq!(tray_action("Quit"), None);
+        assert_eq!(tray_action(""), None);
+    }
 
     #[test]
     fn builds_the_novasuite_page_for_a_safe_slug() {
