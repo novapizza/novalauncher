@@ -107,6 +107,14 @@ test("says no Nova app was found when nothing is installed", () => {
   assert.match(html, /No installed Nova apps were found on this computer/);
 });
 
+test("says no app matches, not that nothing is installed, when the search hides the installed apps", () => {
+  const html = apps({ filter: "installed", query: "zzz" }, {}, { lumia: { version: "3.0.0", location: "" } });
+
+  assert.deepEqual(cardSlugs(html), []);
+  assert.match(html, /No apps match this filter or search/);
+  assert.doesNotMatch(html, /No installed Nova apps were found/);
+});
+
 test("lists the installed apps under the Installed filter", () => {
   const html = apps({ filter: "installed" }, {}, { lumia: { version: "3.0.0", location: "" } });
 
