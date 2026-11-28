@@ -19,3 +19,8 @@ tauri-build = { version = "=2.7.6", features = [] }
 tauri = { version = "=2.12.7", features = ["tray-icon"] }
 # Starting the app again shows the window that is already open (warm open).
 tauri-plugin-single-instance = "=2.5.5"
+
+[target.'cfg(windows)'.dependencies]
+# Reads the Uninstall registry keys to find installed Nova apps. Same version
+# the build already uses (through embed-resource), so nothing new is fetched.
+winreg = "=0.56.0"

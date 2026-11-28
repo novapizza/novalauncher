@@ -27,7 +27,14 @@ export default {
         "linux"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "com.novapad.app"
+        },
+        "windows": {
+          "appId": "com.novapad.app",
+          "productName": "NovaPad"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -71,7 +78,14 @@ export default {
         "windows"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "com.lumia.app"
+        },
+        "windows": {
+          "appId": "com.lumia.app",
+          "productName": "Lumia"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -110,7 +124,10 @@ export default {
         "mac"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "com.novafinder.app"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -146,7 +163,14 @@ export default {
         "windows"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "com.novagitx.app"
+        },
+        "windows": {
+          "appId": "com.novagitx.app",
+          "productName": "NovaGitX"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -185,7 +209,10 @@ export default {
         "mac"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "io.haunc.NovaClipboard"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -221,7 +248,10 @@ export default {
         "windows"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "com.novakey.inputmethod"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -261,7 +291,14 @@ export default {
         "windows"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "com.nmtr.app"
+        },
+        "windows": {
+          "appId": "com.nmtr.app",
+          "productName": "nmtr"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -301,7 +338,10 @@ export default {
         "windows"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "dev.novaproxy.app"
+        }
       },
       "version": {
         "status": "unchecked",
@@ -341,7 +381,10 @@ export default {
         "windows"
       ],
       "launch": {
-        "status": "missing"
+        "status": "known",
+        "mac": {
+          "bundleId": "io.novapdf.app"
+        }
       },
       "version": {
         "status": "unchecked",

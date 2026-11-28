@@ -35,8 +35,8 @@ const snapshot = {
   ],
 };
 
-function apps(state = {}, versions = {}) {
-  return renderView("apps", { snapshot, state: { filter: "all", query: "", ...state }, versions, themeChoice: "system" });
+function apps(state = {}, versions = {}, installed = {}) {
+  return renderView("apps", { snapshot, state: { filter: "all", query: "", ...state }, versions, installed, themeChoice: "system" });
 }
 
 function cardSlugs(html) {
@@ -100,11 +100,59 @@ test("shows an empty state when no app matches", () => {
   assert.match(apps({ query: "zzz" }), /No apps match/);
 });
 
-test("explains that installed apps cannot be detected without launch data", () => {
+test("says no Nova app was found when nothing is installed", () => {
   const html = apps({ filter: "installed" });
 
   assert.deepEqual(cardSlugs(html), []);
-  assert.match(html, /novasuite has no launch data yet/);
+  assert.match(html, /No installed Nova apps were found on this computer/);
+});
+
+test("says no app matches, not that nothing is installed, when the search hides the installed apps", () => {
+  const html = apps({ filter: "installed", query: "zzz" }, {}, { lumia: { version: "3.0.0", location: "" } });
+
+  assert.deepEqual(cardSlugs(html), []);
+  assert.match(html, /No apps match this filter or search/);
+  assert.doesNotMatch(html, /No installed Nova apps were found/);
+});
+
+test("lists the installed apps under the Installed filter", () => {
+  const html = apps({ filter: "installed" }, {}, { lumia: { version: "3.0.0", location: "" } });
+
+  assert.deepEqual(cardSlugs(html), ["lumia"]);
+});
+
+test("shows an installed app as installed, with its version and no Install button", () => {
+  const html = card(apps({}, { novapad: "1.7.0" }, { novapad: { version: "1.6.18", location: "" } }), "novapad");
+
+  assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
+  assert.doesNotMatch(html, /Install</);
+  assert.doesNotMatch(html, /data-action="open-page"/);
+  assert.doesNotMatch(html, /No launch data/);
+});
+
+test("shows an installed app without a known version as installed", () => {
+  const html = card(apps({}, {}, { novapad: { version: "", location: "" } }), "novapad");
+
+  assert.match(html, /class="status-pill installed"[^>]*>Installed</);
+});
+
+test("shows where an installed app is, as text", () => {
+  const html = card(apps({}, {}, { novapad: { version: "1.6.18", location: 'C:\\Apps\\"NovaPad"' } }), "novapad");
+
+  assert.match(html, /title="Installed in C:\\Apps\\&quot;NovaPad&quot;"/);
+});
+
+test("offers Install without the no-launch-data note when launch ids are known but the app is not installed", () => {
+  const html = renderView("apps", {
+    snapshot: { groups, products: [entry({ launch: { status: "known", windows: { appId: "a", productName: "NovaPad" } } })] },
+    state: { filter: "all", query: "" },
+    versions: {},
+    installed: {},
+    themeChoice: "system",
+  });
+
+  assert.match(card(html, "novapad"), /data-action="open-page"[^>]*>Install</);
+  assert.doesNotMatch(card(html, "novapad"), /No launch data/);
 });
 
 test("marks the active filter pill", () => {

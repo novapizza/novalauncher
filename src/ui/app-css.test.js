@@ -39,6 +39,23 @@ test("card tagline wraps instead of being cut off", () => {
   assert.equal(blurb.overflow, undefined);
 });
 
+// Custom properties set by the theme block whose selector ends with `[data-theme="<theme>"]`.
+function themeVars(theme) {
+  const match = css.match(new RegExp(`\\[data-theme="${theme}"\\]\\s*\\{([^}]*)\\}`));
+  assert.ok(match, `theme ${theme} exists`);
+  return [...match[1].matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]);
+}
+
+test("installed status pill takes its colours from both themes", () => {
+  const pill = rule(".status-pill.installed");
+  const used = [...Object.values(pill).join(" ").matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]);
+
+  assert.ok(used.length >= 2, "pill sets its colours from theme variables");
+  for (const theme of ["dark", "light"]) {
+    for (const name of used) assert.ok(themeVars(theme).includes(name), `${theme} theme sets ${name}`);
+  }
+});
+
 test("card grid changes how many cards fit per row with the window width", () => {
   assert.match(rule(".card-grid")["grid-template-columns"], /^repeat\(auto-(fill|fit), minmax\(\d+(\.\d+)?rem, 1fr\)\)$/);
 });

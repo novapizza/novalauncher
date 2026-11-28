@@ -59,6 +59,36 @@ test("marks launch data as missing because novasuite has none yet (gap G1/G2)", 
   assert.deepEqual(entry.launch, { status: "missing" });
 });
 
+test("keeps the launch ids novasuite knows, per platform", () => {
+  const [entry] = toCatalog([
+    product({
+      launch: {
+        mac: { bundleId: "com.novapad.app" },
+        windows: { appId: "com.novapad.app", productName: "NovaPad" },
+      },
+    }),
+  ]);
+
+  assert.deepEqual(entry.launch, {
+    status: "known",
+    mac: { bundleId: "com.novapad.app" },
+    windows: { appId: "com.novapad.app", productName: "NovaPad" },
+  });
+});
+
+test("drops a launch id that is not a short plain string", () => {
+  const [entry] = toCatalog([
+    product({
+      launch: {
+        mac: { bundleId: 42 },
+        windows: { appId: "com.novapad.app", productName: "x".repeat(101) },
+      },
+    }),
+  ]);
+
+  assert.deepEqual(entry.launch, { status: "missing" });
+});
+
 test("leaves the version unchecked with its manifest URLs when a release exists (gap G5)", () => {
   const [entry] = toCatalog([product()]);
 
