@@ -36,6 +36,9 @@
   --badge-bg: #d1bf60;
   --badge-text: #594d00;
   --warn: #eedb79;
+  --installed-bg: #1c1b21;
+  --installed-text: #dfd5ff;
+  --installed-border: transparent;
   --shadow: none;
 }
 
@@ -63,6 +66,9 @@
   --badge-bg: #ede9fe;
   --badge-text: #6d28d9;
   --warn: #b45309;
+  --installed-bg: #ecfdf5;
+  --installed-text: #059669;
+  --installed-border: #a7f3d0;
   --shadow: 0 8px 30px -4px rgba(17, 24, 39, 0.04), 0 2px 6px -1px rgba(17, 24, 39, 0.02);
 }
 
@@ -434,6 +440,13 @@ main > * + * {
 
 .status-pill.available {
   color: var(--accent);
+}
+
+/* Inset outline, so the pill keeps the size of the other status pills. */
+.status-pill.installed {
+  background: var(--installed-bg);
+  color: var(--installed-text);
+  box-shadow: inset 0 0 0 1px var(--installed-border);
 }
 
 .chip-badge {

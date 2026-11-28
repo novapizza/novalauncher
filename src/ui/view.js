@@ -72,19 +72,30 @@ function status(p, versions) {
   return [latest ? `Available · v${latest}` : "Available", "available"];
 }
 
-function renderCard(p, versions) {
+// Detected on this computer (installed.js): version and folder as the installer recorded them.
+function installedPill(app) {
+  const title = app.location ? ` title="${esc(`Installed in ${app.location}`)}"` : "";
+  return `<span class="status-pill installed"${title}>${esc(app.version ? `Installed · v${app.version}` : "Installed")}</span>`;
+}
+
+function renderCard(p, versions, installed) {
+  const app = Object.hasOwn(installed, p.slug) ? installed[p.slug] : null;
   const [statusText, statusClass] = status(p, versions);
   const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
   const noLaunch =
-    p.launch.status === "missing"
+    p.launch.status === "missing" && !app
       ? `<span class="no-launch" title="${esc(NO_LAUNCH_DATA)}">No launch data</span>`
       : "";
-  const action = isReleased(p)
-    ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="Open the download page on novasuite">Install</button>`
-    : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
+  let action = "";
+  if (!app) {
+    action = isReleased(p)
+      ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="Open the download page on novasuite">Install</button>`
+      : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
+  }
+  const statusPill = app ? installedPill(app) : `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
   return (
     `<article class="app-card${isReleased(p) ? "" : " upcoming"}" data-slug="${esc(p.slug)}">` +
-    `<div class="card-top">${renderIcon(p)}<div class="pills">${badge}<span class="status-pill ${statusClass}">${esc(statusText)}</span></div></div>` +
+    `<div class="card-top">${renderIcon(p)}<div class="pills">${badge}${statusPill}</div></div>` +
     `<div class="card-body"><div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div>` +
     `<p class="short">${esc(p.short)}</p></div>` +
     `<div class="card-foot"><span class="platforms">${esc(p.platforms.map((x) => PLATFORM_SHORT[x] ?? x).join(" · "))}</span>${noLaunch}${action}</div>` +
@@ -92,12 +103,11 @@ function renderCard(p, versions) {
   );
 }
 
-function matches(p, { filter, query }) {
+function matches(p, { filter, query }, installed) {
   const q = query.trim().toLowerCase();
   if (q && ![p.name, p.blurb, p.short].some((text) => text.toLowerCase().includes(q))) return false;
   if (filter === "all") return true;
-  // Installed apps are found by their launch ids, which novasuite does not have yet.
-  if (filter === "installed") return p.launch.status === "installed";
+  if (filter === "installed") return Object.hasOwn(installed, p.slug);
   if (PLATFORM_FILTERS.some(([id]) => id === filter)) return p.platforms.includes(filter);
   return p.group === filter;
 }
@@ -111,7 +121,7 @@ function pill(id, label, active) {
   return `<button class="filter-pill" type="button" data-filter="${esc(id)}" aria-pressed="${active === id}">${esc(label)}</button>`;
 }
 
-function renderApps({ snapshot, state, versions }) {
+function renderApps({ snapshot, state, versions, installed = {} }) {
   const { groups, products } = snapshot;
   const ready = products.filter(isReleased).length;
   const pills = [
@@ -123,14 +133,14 @@ function renderApps({ snapshot, state, versions }) {
 
   const sections = groups
     .map((g, i) => {
-      const cards = products.filter((p) => p.group === g.id && matches(p, state));
+      const cards = products.filter((p) => p.group === g.id && matches(p, state, installed));
       if (cards.length === 0) return "";
       return (
         `<section class="app-section" data-group="${esc(g.id)}">` +
         `<div class="section-head"><div><span class="eyebrow">${String(i + 2).padStart(2, "0")} / ${esc(g.title)}</span>` +
         `<h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
         `<span class="count">${plural(cards.length, "app")}</span></div>` +
-        `<div class="card-grid">${cards.map((p) => renderCard(p, versions)).join("")}</div></section>`
+        `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed)).join("")}</div></section>`
       );
     })
     .join("");
@@ -139,7 +149,7 @@ function renderApps({ snapshot, state, versions }) {
   if (!sections) {
     empty =
       state.filter === "installed"
-        ? `<div class="empty-state">Installed apps can't be detected: ${esc(NO_LAUNCH_DATA)}.</div>`
+        ? `<div class="empty-state">No installed Nova apps were found on this computer.</div>`
         : `<div class="empty-state">No apps match this filter or search.</div>`;
   }
 

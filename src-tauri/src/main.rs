@@ -37,6 +37,80 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     std::process::Command::new(program).arg(url).spawn().map(|_| ())
 }
 
+/// One installed program: (DisplayName, DisplayVersion, InstallLocation), as
+/// Windows lists it under the Uninstall registry keys. The UI matches these
+/// with novasuite's launch ids (src/ui/installed.js).
+type Program = (String, String, String);
+
+/// An Uninstall entry without a display name is not shown as a program by
+/// Windows either (updates, components), so it is skipped.
+fn program_entry(
+    name: Option<String>,
+    version: Option<String>,
+    location: Option<String>,
+) -> Option<Program> {
+    let name = name.filter(|name| !name.trim().is_empty())?;
+    Some((name, version.unwrap_or_default(), location.unwrap_or_default()))
+}
+
+/// Per-user installs, machine-wide installs, and 32-bit machine-wide installs.
+#[cfg(windows)]
+fn read_installed_programs() -> Vec<Program> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    const UNINSTALL_32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+    let roots = [
+        (HKEY_CURRENT_USER, UNINSTALL),
+        (HKEY_LOCAL_MACHINE, UNINSTALL),
+        (HKEY_LOCAL_MACHINE, UNINSTALL_32),
+    ];
+    let mut programs = Vec::new();
+    for (hive, path) in roots {
+        let uninstall = match RegKey::predef(hive).open_subkey(path) {
+            Ok(key) => key,
+            // A missing key only means nothing was installed that way.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                eprintln!("novalauncher: could not read {path}: {error}");
+                continue;
+            }
+        };
+        for name in uninstall.enum_keys() {
+            let entry = match name.and_then(|name| uninstall.open_subkey(&name)) {
+                Ok(entry) => entry,
+                Err(error) => {
+                    eprintln!("novalauncher: could not read an entry of {path}: {error}");
+                    continue;
+                }
+            };
+            // A value that is missing or not text is left empty.
+            let text = |value: &str| entry.get_value::<String, _>(value).ok();
+            programs.extend(program_entry(
+                text("DisplayName"),
+                text("DisplayVersion"),
+                text("InstallLocation"),
+            ));
+        }
+    }
+    programs
+}
+
+/// Detection covers Windows only for now; elsewhere no program is reported.
+#[cfg(not(windows))]
+fn read_installed_programs() -> Vec<Program> {
+    Vec::new()
+}
+
+/// Lists installed programs for the UI, which asks after first paint. Async
+/// and on a blocking thread, so reading the registry never holds up the window.
+#[tauri::command]
+async fn installed_programs() -> Result<Vec<Program>, String> {
+    tauri::async_runtime::spawn_blocking(read_installed_programs)
+        .await
+        .map_err(|error| format!("could not list installed programs: {error}"))
+}
+
 /// Marker read by scripts/measure-startup.mjs (READY_MARKER there).
 const READY_MARKER: &str = "novalauncher:first-usable-window";
 
@@ -156,7 +230,7 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![open_product_page, first_paint])
+        .invoke_handler(tauri::generate_handler![open_product_page, first_paint, installed_programs])
         .run(tauri::generate_context!())
         .expect("novalauncher failed to start");
 }

@@ -14,11 +14,25 @@ export function toCatalog(products) {
     blurb: p.blurb,
     short: p.short,
     platforms: p.platforms,
-    // novasuite has no launch block yet (NOV-002 gaps G1/G2).
-    launch: { status: "missing" },
+    launch: toLaunch(p.launch),
     version: toVersion(p.release),
     icon: toIcon(p),
   }));
+}
+
+const isLaunchId = (value) => typeof value === "string" && value.length > 0 && value.length <= 100;
+
+// OS ids novasuite reads from each app's build config. They are only compared
+// with what the OS reports, never run, so a short plain string is enough.
+// A product without usable ids keeps "missing" (NOV-002 gaps G1/G2).
+function toLaunch(launch) {
+  const result = { status: "known" };
+  if (isLaunchId(launch?.mac?.bundleId)) result.mac = { bundleId: launch.mac.bundleId };
+  const win = launch?.windows;
+  if (isLaunchId(win?.appId) && isLaunchId(win?.productName)) {
+    result.windows = { appId: win.appId, productName: win.productName };
+  }
+  return result.mac || result.windows ? result : { status: "missing" };
 }
 
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;

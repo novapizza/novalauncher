@@ -131,8 +131,8 @@ Gaps reported by NOV-002, and how they are handled:
 
 | Gap | Handling |
 |---|---|
-| G1/G2: no launch data or app ids in novasuite | Every app shows "No launch data". There is no Launch button, and the Installed filter explains why it is empty. **Install** opens the app's novasuite page (`https://novasuite.coding4pizza.com/<slug>`) in the browser. |
-| G2b: install location | Not stored anywhere. It is left for when launch data exists. |
+| G1/G2: no launch data or app ids in novasuite | novasuite now has launch ids (`launch` in `products.ts`); the snapshot keeps the macOS bundle id and the Windows `appId` and `productName`. An app without any shows "No launch data". There is no Launch button yet. **Install** opens the app's novasuite page (`https://novasuite.coding4pizza.com/<slug>`) in the browser. |
+| G2b: install location | Found per machine, see "Installed apps" below. |
 | G3: no icon files | The icon is drawn from novasuite's glyph and hue, without the blur filters. If either is missing or invalid, the first letter of the name is shown instead. |
 | G4: no `/products` endpoint | A build-time copy is used (`npm run sync`). There is no runtime fetch of the list. |
 | G5: version only available online | Versions are fetched from the release manifests after first paint. Until then the card shows "Available". Cirrus has no release, so it shows "In development". |
@@ -141,3 +141,19 @@ Safety rules from NOV-002: slugs must match `^[a-z0-9-]{1,40}$` (checked
 again in Rust), only `https` manifests are used, manifest reads are capped at
 1 MB, and versions must be plain version strings. All text is HTML-escaped.
 The app never runs a command string from data.
+
+## Installed apps
+
+On Windows the launcher reads the programs listed under the Uninstall registry
+keys (per user, machine-wide and 32-bit machine-wide). An app counts as
+installed when an entry's display name is its novasuite `productName`, alone
+or followed by a version (`NovaPad` or `NovaPad 1.6.18`). Its card then shows
+**Installed** with the version the installer recorded (the install folder is
+in the pill's tooltip), has no Install button, and is listed under the
+**Installed** filter.
+
+The lookup never delays the first frame: the result of the last lookup is
+cached in `localStorage` and painted first; the registry is read after first
+paint, on a background thread, and again each time the window gets focus or
+becomes visible. The cards are redrawn only when the result changes. macOS
+and Linux detection is not built yet; there no app shows as installed.

@@ -5,6 +5,7 @@ import catalog from "./catalog.data.js";
 import { renderView } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
+import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -14,6 +15,7 @@ const toast = document.getElementById("toast");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "" };
 let versions = loadVersionCache(storage);
+let installed = loadInstalledCache(storage);
 
 function openStorage() {
   try {
@@ -35,6 +37,7 @@ function render() {
     snapshot: catalog,
     state,
     versions,
+    installed,
     themeChoice: readThemeChoice(storage),
   });
   for (const item of document.querySelectorAll(".nav-item")) {
@@ -116,12 +119,43 @@ async function refreshLater() {
   render();
 }
 
+// Installed apps are looked up after first paint (the cached result is in the
+// first frame) and again each time the window comes back, as an app may have
+// been installed or removed meanwhile. Only one lookup runs at a time.
+let detecting = false;
+async function detectLater() {
+  if (detecting) return;
+  detecting = true;
+  try {
+    const programs = await invoke("installed_programs");
+    if (!Array.isArray(programs)) return; // Not running in the shell: keep the cache.
+    const fresh = detectInstalled(catalog.products, programs);
+    if (JSON.stringify(fresh) === JSON.stringify(installed)) return;
+    installed = fresh;
+    saveInstalledCache(storage, installed);
+    render();
+  } finally {
+    detecting = false;
+  }
+}
+
+function detectSoon() {
+  detectLater().catch((error) => console.error("novalauncher: installed app detection failed", error));
+}
+
 render();
 // Two frames: the first frame with the catalog has been painted.
 requestAnimationFrame(() =>
   requestAnimationFrame(() => {
     invoke("first_paint").catch((error) => console.error("novalauncher: first_paint failed", error));
     const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 200));
-    idle(() => refreshLater().catch((error) => console.error("novalauncher: version refresh failed", error)));
+    idle(() => {
+      detectSoon();
+      refreshLater().catch((error) => console.error("novalauncher: version refresh failed", error));
+    });
+    window.addEventListener("focus", detectSoon);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) detectSoon();
+    });
   }),
 );
