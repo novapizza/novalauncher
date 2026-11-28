@@ -7,6 +7,8 @@
     "test": "node --test && cargo test --manifest-path src-tauri/Cargo.toml",
     "sync": "node scripts/sync-novasuite.mjs",
     "build": "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "build:windows": "node scripts/build-windows.mjs",
+    "build:macos": "node scripts/build-macos.mjs",
     "measure": "node scripts/measure-startup.mjs"
   }
 }

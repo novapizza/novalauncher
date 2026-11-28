@@ -37,11 +37,49 @@ novasuite (that test is skipped when novasuite is not found).
 | `npm test` | All tests: `node --test` (UI, catalog, snapshot, measurement helpers), then `cargo test` (Rust shell) |
 | `npm run sync` | Copies novasuite's product list into `src/ui/catalog.data.js`. Set `NOVASUITE_DIR` if novasuite is not a sibling folder |
 | `npm run build` | Release build: `src-tauri/target/release/novalauncher(.exe)` |
+| `npm run build:windows` | Windows release build with `npm run build`, then prints the exe path (see below) |
+| `npm run build:macos` | macOS release build with `npm run build`, then prints the binary path (see below) |
 | `npm run measure` | Measures startup time of the release build (see below) |
 
 Requirements: a Node.js version that runs `.ts` files without flags (it imports
 novasuite's `products.ts` directly; tested on 25.2.1), Rust 1.90 or newer, and
 on Windows the WebView2 runtime.
+
+## Build scripts
+
+`scripts/build-windows.mjs` and `scripts/build-macos.mjs` run the same
+`npm run build` (a release `cargo build`), check that the artifact exists and
+print its full path. Each exits with code 1 and a message when it runs on the
+other OS, when the build fails or cannot start, or when no artifact is found.
+The artifact is a plain executable: no installer or `.app` bundle
+(`bundle.active` is `false` in `tauri.conf.json`), and it is not signed.
+
+**Windows**
+
+- Prerequisites: Node.js and Rust as listed above, the Microsoft C++ Build
+  Tools that Rust's MSVC toolchain needs, and the WebView2 runtime to run the
+  app.
+- Command, from the repository root:
+
+  ```sh
+  npm run build:windows
+  ```
+
+- Artifact: `src-tauri\target\release\novalauncher.exe`. The script prints
+  `Built the Windows app: <full path>`.
+
+**macOS** (not yet run on a Mac)
+
+- Prerequisites: Node.js and Rust as listed above, and the Xcode Command Line
+  Tools (`xcode-select --install`).
+- Command, from the repository root:
+
+  ```sh
+  npm run build:macos
+  ```
+
+- Artifact: `src-tauri/target/release/novalauncher`. The script prints
+  `Built the macOS app: <full path>`.
 
 ## Measuring startup time
 
