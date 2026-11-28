@@ -148,8 +148,8 @@ function renderApps({ snapshot, state, versions, installed = {} }) {
   let empty = "";
   if (!sections) {
     empty =
-      state.filter === "installed"
-        ? `<div class="empty-state">No installed Nova apps were found on this computer.</div>`
+      state.filter === "installed" && Object.keys(installed).length === 0
+        ?`<div class="empty-state">No installed Nova apps were found on this computer.</div>`
         : `<div class="empty-state">No apps match this filter or search.</div>`;
   }
 
