@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import catalog from "./catalog.data.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
+import { renderView } from "./view.js";
 
 const novapad = { slug: "novapad", launch: { status: "known", windows: { appId: "com.novapad.app", productName: "NovaPad" } } };
 const nmtr = { slug: "nmtr", launch: { status: "known", windows: { appId: "com.nmtr.app", productName: "nmtr" } } };
@@ -48,6 +50,65 @@ test("skips malformed program entries from the shell", () => {
 
 test("finds nothing when the shell returns no program list", () => {
   assert.deepEqual(detectInstalled([novapad], undefined), {});
+});
+
+// NovaPDF ships as NovaQuire since novapdf 0.2.2 (novapizza/novapdf#21). Its
+// installer keys the Uninstall entry by product name, so an updated install is
+// listed as "NovaQuire" and an install not yet updated as "NovaPDF".
+const novaquireListedAs = (productName) => ({
+  slug: "novapdf",
+  launch: { status: "known", windows: { appId: "io.novapdf.app", productName } },
+});
+
+test("finds NovaQuire installed under its new name while novasuite lists NovaPDF", () => {
+  const installed = detectInstalled(
+    [novaquireListedAs("NovaPDF")],
+    [program("NovaQuire", "0.3.0", "C:\\Apps\\NovaQuire")],
+  );
+
+  assert.deepEqual(installed, { novapdf: { version: "0.3.0", location: "C:\\Apps\\NovaQuire" } });
+});
+
+test("finds an install still named NovaPDF once novasuite lists NovaQuire", () => {
+  const installed = detectInstalled([novaquireListedAs("NovaQuire")], [program("NovaPDF", "0.2.1")]);
+
+  assert.deepEqual(installed, { novapdf: { version: "0.2.1", location: "" } });
+});
+
+test("does not take NovaQuire's names for another product", () => {
+  assert.deepEqual(detectInstalled([novapad, nmtr], [program("NovaQuire"), program("NovaPDF")]), {});
+});
+
+// The same path the app takes: the bundled novasuite snapshot, detection, then the card.
+function appsWithPrograms(programs, filter = "all") {
+  return renderView("apps", {
+    snapshot: catalog,
+    state: { filter, query: "" },
+    versions: { novapdf: "0.3.0" },
+    installed: detectInstalled(catalog.products, programs),
+    themeChoice: "system",
+  });
+}
+
+function card(html, slug) {
+  const start = html.indexOf(`data-slug="${slug}"`);
+  assert.notEqual(start, -1, `card ${slug} rendered`);
+  return html.slice(start, html.indexOf("</article>", start));
+}
+
+test("shows the NovaQuire card as installed, with no Install button, for an existing install", () => {
+  const html = card(appsWithPrograms([program("NovaQuire", "0.3.0", "C:\\Apps\\NovaQuire")]), "novapdf");
+
+  assert.match(html, /NovaQuire/);
+  assert.match(html, /class="status-pill installed"[^>]*>Installed · v0\.3\.0</);
+  assert.doesNotMatch(html, /Available/);
+  assert.doesNotMatch(html, /data-action="open-page"/);
+});
+
+test("lists NovaQuire under the Installed filter for an existing install", () => {
+  const html = appsWithPrograms([program("NovaQuire", "0.3.0")], "installed");
+
+  assert.deepEqual([...html.matchAll(/<article class="app-card[^"]*" data-slug="([^"]+)"/g)].map((m) => m[1]), ["novapdf"]);
 });
 
 function memoryStorage(initial = {}) {
