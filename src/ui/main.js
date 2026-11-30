@@ -16,6 +16,7 @@ const search = document.getElementById("search");
 const toast = document.getElementById("toast");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "" };
+const platform = platformFromUserAgent(navigator.userAgent); // Launch needs this OS's launch id.
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
 // Nothing is listened to or asked of the shell until Install is pressed.
@@ -43,6 +44,7 @@ function render() {
     versions,
     installed,
     installs: installer.states(),
+    platform,
     themeChoice: readThemeChoice(storage),
   });
   for (const item of document.querySelectorAll(".nav-item")) {
@@ -73,7 +75,17 @@ document.addEventListener("click", (event) => {
     state.filter = target.dataset.filter;
     return render();
   }
-  if (target.dataset.action === "install") return installer.install(target.dataset.slug);
+  // An update is an install of the latest release over the installed app: the
+  // same engine, checks and card states.
+  if (target.dataset.action === "install" || target.dataset.action === "update") {
+    return installer.install(target.dataset.slug, { update: target.dataset.action === "update" });
+  }
+  if (target.dataset.action === "launch") {
+    invoke("launch_product", { productId: target.dataset.slug }).catch((error) => {
+      console.error("novalauncher: launch_product failed", error);
+      showToast(`Could not launch the app: ${error}`);
+    });
+  }
   if (target.dataset.action === "open-page") {
     invoke("open_product_page", { slug: target.dataset.slug }).catch((error) => {
       console.error("novalauncher: open_product_page failed", error);
@@ -115,7 +127,6 @@ async function fetchText(url) {
 }
 
 async function refreshLater() {
-  const platform = platformFromUserAgent(navigator.userAgent);
   if (!platform) return;
   const { versions: fresh, failed } = await refreshVersions(catalog.products, { platform, fetchText });
   if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));

@@ -56,6 +56,20 @@ test("installed status pill takes its colours from both themes", () => {
   }
 });
 
+test("Update pill and the filled Launch and Update buttons take their colours from both themes", () => {
+  for (const selector of [".status-pill.update", ".btn-update", ".btn-primary"]) {
+    const body = rule(selector);
+    const values = Object.values(body).join(" ");
+    const used = [...values.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]);
+
+    assert.ok(body.background && body.color, `${selector} sets a background and a text colour`);
+    assert.doesNotMatch(values, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${selector} uses theme variables, not raw colours`);
+    for (const theme of ["dark", "light"]) {
+      for (const name of used) assert.ok(themeVars(theme).includes(name), `${theme} theme sets ${name}`);
+    }
+  }
+});
+
 test("install progress, success and error take their colours from both themes", () => {
   const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.install-[^{}]*)\{([^}]*)\}/gm)];
   assert.ok(rules.length >= 3, "install state rules exist");

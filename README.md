@@ -178,7 +178,7 @@ Gaps reported by NOV-002, and how they are handled:
 
 | Gap | Handling |
 |---|---|
-| G1/G2: no launch data or app ids in novasuite | novasuite now has launch ids (`launch` in `products.ts`); the snapshot keeps the macOS bundle id and the Windows `appId` and `productName`. An app without any shows "No launch data". There is no Launch button yet. **Install** installs the app in place (see "Installing apps" below). |
+| G1/G2: no launch data or app ids in novasuite | novasuite now has launch ids (`launch` in `products.ts`); the snapshot keeps the macOS bundle id and the Windows `appId` and `productName`. An app without any shows "No launch data". **Install** installs the app in place (see "Installing apps" below); an installed app gets **Launch** or **Update** (see "Launching and updating apps"). |
 | G2b: install location | Found per machine, see "Installed apps" below. |
 | G3: no icon files | The icon is drawn from novasuite's glyph and hue, without the blur filters. If either is missing or invalid, the first letter of the name is shown instead. |
 | G4: no `/products` endpoint | A build-time copy is used (`npm run sync`). There is no runtime fetch of the list. |
@@ -224,9 +224,9 @@ is in `src-tauri/src/install/` (NOV-071).
   moving bar; then verifying, then installing) and the button is disabled,
   so the same app cannot be installed twice at once. On success, the
   launcher looks for installed apps again, and the card shows **Installed**
-  with its version and no Install button. From then on the card follows
-  what that lookup finds: an app it cannot find gets its Install button
-  back.
+  with its version and a **Launch** button instead of Install. From then on
+  the card follows what that lookup finds: an app it cannot find gets its
+  Install button back.
 - **On failure.** Nothing is installed: a download that fails a check is
   deleted, and the temp folder is removed in every case. The card shows
   **Install failed** with a short message (the full text is in its tooltip)
@@ -283,8 +283,9 @@ keys (per user, machine-wide and 32-bit machine-wide). An app counts as
 installed when an entry's display name is its novasuite `productName`, alone
 or followed by a version (`NovaPad` or `NovaPad 1.6.18`). Its card then shows
 **Installed** with the version the installer recorded (the install folder is
-in the pill's tooltip), has no Install button, and is listed under the
-**Installed** filter.
+in the pill's tooltip), offers **Launch** or **Update** instead of Install
+(see "Launching and updating apps"), and is listed under the **Installed**
+filter.
 
 Renamed apps: NovaQuire (slug `novapdf`) shipped as NovaPDF until novapdf
 0.2.2, and its installer lists it under its current product name. novasuite
@@ -317,6 +318,71 @@ Remaining gaps on macOS:
   the launcher installs an app.
 
 Linux detection is not built; there no app shows as installed.
+
+## Launching and updating apps
+
+An installed app's card compares the installed version with the latest
+version read from the release manifest (NOV-081):
+
+| State | Status pill | Button |
+|---|---|---|
+| Installed, up to date | **Installed · v1.6.18** (green) | **Launch** (filled, accent colour) |
+| Installed, the manifest has a newer version | **Update · v1.7.0** (amber; the installed version and folder are in the tooltip) | **Update** (filled, amber) |
+| Not installed | **Available · v1.7.0** | **Install** (unchanged) |
+
+- **Version comparison** (`isNewerVersion` in `src/ui/version.js`): numeric
+  parts are compared as numbers (`1.10.0` is newer than `1.9.0`), missing
+  parts count as 0 (Windows often records `1.6.18.0` for `1.6.18`), a
+  leading `v` and build metadata (`+…`) are ignored, and a release is newer
+  than its pre-releases (`2.0.0` > `2.0.0-beta.2` > `2.0.0-beta.1`, semver
+  rules). When either version is unknown or not a plain version (no
+  installed version recorded, the manifest not read yet or not readable,
+  `2.x`), no update is offered and the card shows **Launch**.
+- **Update** runs the same install engine as Install (`install_product`): it
+  downloads the latest release, checks its hash and signature, and installs
+  it over the installed app. The card shows the same progress bar
+  ("Updating…"), then **Updated**, or **Update failed** with the message and
+  a **Retry** button. As after an install, the card then follows what the
+  next lookup of installed apps finds. An app the engine cannot install (see
+  "Pinned signers and current gaps") fails the same way, before anything is
+  downloaded.
+- **An old failure does not stick.** On an installed app's card, a failed
+  install or update is shown only while it still applies: an update failed
+  and the app is still out of date. Once a lookup finds the app installed and
+  up to date (the installer placed it anyway, or it was updated outside the
+  launcher), the card shows **Launch**; a failed first install of an app now
+  found out of date shows **Update**.
+- **Launch** asks the shell to open the app (`launch_product`, in
+  `src-tauri/src/launch/mod.rs`). The webview only sends the slug; the ids are
+  compiled in and kept in step with the novasuite snapshot by a test.
+  - Windows: `explorer.exe shell:AppsFolder\<appId>`, with novasuite's
+    `launch.windows.appId`, the AppUserModelID the app's installer gives its
+    Start menu shortcut. Explorer's exit code does not say whether the app
+    opened, so if no shortcut has that id Explorer shows its own error.
+  - macOS: `open -b <bundleId>`. If no app has that bundle id, `open` fails
+    and the launcher shows its message.
+  - A failure to start shows a short message at the bottom of the window.
+- **No launch data.** The card offers Launch only when novasuite has a
+  launch id for this computer's OS (the Windows `appId` or the macOS
+  `bundleId`). An installed app without one gets no Launch button (Update is
+  still offered when it is out of date). On Windows that is NovaFinder and
+  NovaClipboard (macOS only) and NovaKey (its portable exe has no app id);
+  the shell also refuses them with "novasuite has no Windows app id". On
+  Linux, or an OS the launcher does not recognise, no card shows Launch.
+- **Unconfirmed on Windows: NovaProxy and NovaQuire.** electron-builder
+  documents `appId` as the AppUserModelID of its NSIS installs (NovaPad,
+  Lumia, NovaGitX, nmtr). For the Tauri apps it is not confirmed that their
+  installer gives the Start menu shortcut their bundle identifier
+  (`dev.novaproxy.app`, `io.novapdf.app`) as AppUserModelID, nor that
+  NovaQuire kept `io.novapdf.app` after its rename. Explorer would not report
+  a wrong id back to the launcher, so on Windows these two cards show their
+  Installed or Update state but no Launch button until the ids are confirmed
+  (`WINDOWS_LAUNCH_UNCONFIRMED` in `src/ui/view.js`). On macOS they launch by
+  bundle id like the others.
+- **Not yet run against a real install** on either OS.
+- The lookup of installed apps still runs after first paint: the first
+  frame uses the cached lookup and cached versions, and the cards switch
+  between Launch and Update when either changes.
 
 The lookup never delays the first frame: the result of the last lookup is
 cached in `localStorage` and painted first; the registry (or, on macOS, the

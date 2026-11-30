@@ -19,10 +19,11 @@ function errorMessage(error) {
 export function createInstaller({ invoke, listen, onChange, onInstalled }) {
   const states = {};
   const running = new Set();
+  const updates = new Set(); // Slugs whose last install was started as an update.
   let listening;
 
   function set(slug, state) {
-    states[slug] = state;
+    states[slug] = updates.has(slug) ? { ...state, update: true } : state;
     onChange();
   }
 
@@ -64,9 +65,13 @@ export function createInstaller({ invoke, listen, onChange, onInstalled }) {
   }
 
   return {
-    install(slug) {
+    // update: the app is installed and this installs a newer release over it;
+    // its states then carry `update: true`. The engine run is the same.
+    install(slug, { update = false } = {}) {
       if (running.has(slug)) return;
       running.add(slug);
+      if (update) updates.add(slug);
+      else updates.delete(slug);
       set(slug, { state: "starting", percent: null });
       run(slug);
     },

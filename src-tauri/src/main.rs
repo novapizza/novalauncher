@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod install;
+mod launch;
 
 const PRODUCT_PAGE_BASE: &str = "https://novasuite.coding4pizza.com/";
 
@@ -263,6 +264,19 @@ async fn install_product(app: tauri::AppHandle, product_id: String) -> Result<()
     .map_err(|error| error.to_string())
 }
 
+/// Opens an installed Nova product (NOV-081). Contract, for the UI:
+/// `invoke('launch_product', { productId })` resolves once the OS has been
+/// asked to start the app and rejects with a message. Only slugs in
+/// `launch::LAUNCH_IDS` are accepted. On a blocking thread, as macOS `open`
+/// is waited for.
+#[tauri::command]
+async fn launch_product(product_id: String) -> Result<(), String> {
+    let os = install::Os::current().ok_or("launch is only supported on Windows and macOS")?;
+    tauri::async_runtime::spawn_blocking(move || launch::launch(&product_id, os))
+        .await
+        .map_err(|error| format!("launch stopped unexpectedly: {error}"))?
+}
+
 /// Marker read by scripts/measure-startup.mjs (READY_MARKER there).
 const READY_MARKER: &str = "novalauncher:first-usable-window";
 
@@ -386,7 +400,8 @@ fn main() {
             open_product_page,
             first_paint,
             installed_programs,
-            install_product
+            install_product,
+            launch_product
         ])
         .run(tauri::generate_context!())
         .expect("novalauncher failed to start");
