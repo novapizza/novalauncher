@@ -137,6 +137,37 @@ test("shows success and refreshes installed-app detection once the install resol
   assert.deepEqual(installed, ["novapad"]);
 });
 
+test("marks every state of an update as an update, so the card can word it as one", async () => {
+  const { shell, installer } = setup();
+  installer.install("novapad", { update: true });
+  assert.deepEqual(installer.states().novapad, { state: "starting", percent: null, update: true });
+  await tick();
+
+  shell.emit({ productId: "novapad", state: "downloading", percent: 42 });
+  assert.deepEqual(installer.states().novapad, { state: "downloading", percent: 42, update: true });
+  shell.calls[0].reject("download failed: HTTP 404");
+  await tick();
+  assert.deepEqual(installer.states().novapad, { state: "error", message: "download failed: HTTP 404", update: true });
+
+  installer.install("novapad", { update: true });
+  await tick();
+  shell.calls[1].resolve();
+  await tick();
+  assert.deepEqual(installer.states().novapad, { state: "done", update: true });
+});
+
+test("a first install that follows an update is not marked as an update", async () => {
+  const { shell, installer } = setup();
+  installer.install("novapad", { update: true });
+  await tick();
+  shell.calls[0].reject("failed");
+  await tick();
+
+  installer.install("novapad");
+
+  assert.deepEqual(installer.states().novapad, { state: "starting", percent: null });
+});
+
 test("shows the shell's error message when the install fails", async () => {
   const { shell, installer, installed } = setup();
   installer.install("novapad");

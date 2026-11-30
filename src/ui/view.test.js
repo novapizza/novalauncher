@@ -249,7 +249,7 @@ test("installed after success: shows the detected install with its version, and 
 
   assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
   assert.match(html, /title="Installed in C:\\Apps\\NovaPad"/);
-  assert.match(html, /class="install-status success"/);
+  assert.match(html, /class="install-status success" role="status">Installed</);
   assert.doesNotMatch(html, /<button|<progress/);
 });
 
@@ -307,7 +307,7 @@ test("installed without launch data: offers no Launch button, but still offers U
 });
 
 test("update in progress: shows the install engine's progress and disables the button", () => {
-  const html = installedCard({ latest: "1.7.0", install: { state: "downloading", percent: 42 } });
+  const html = installedCard({ latest: "1.7.0", install: { state: "downloading", percent: 42, update: true } });
 
   assert.match(html, /<progress class="install-progress" max="100" value="42"[^>]*><\/progress>/);
   assert.match(html, /class="install-status"[^>]*>Downloading 42%</);
@@ -316,7 +316,7 @@ test("update in progress: shows the install engine's progress and disables the b
 });
 
 test("update failed: shows the message as text and offers Retry", () => {
-  const html = installedCard({ latest: "1.7.0", install: { state: "error", message: "signature check failed: <b>x</b>" } });
+  const html = installedCard({ latest: "1.7.0", install: { state: "error", message: "signature check failed: <b>x</b>", update: true } });
 
   assert.match(html, /class="install-status error" role="alert" title="Update failed: signature check failed: &lt;b&gt;x&lt;\/b&gt;">Update failed: signature check failed: &lt;b&gt;x&lt;\/b&gt;</);
   assert.match(html, /<button class="btn btn-update" type="button" data-action="update" data-slug="novapad">Retry<\/button>/);
@@ -324,7 +324,7 @@ test("update failed: shows the message as text and offers Retry", () => {
 });
 
 test("update succeeded: says so and offers no button until detection has looked again", () => {
-  const html = installedCard({ latest: "1.7.0", install: { state: "done" } });
+  const html = installedCard({ latest: "1.7.0", install: { state: "done", update: true } });
 
   assert.match(html, /class="install-status success" role="status">Updated</);
   assert.doesNotMatch(html, /<button|<progress/);
