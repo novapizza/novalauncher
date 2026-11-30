@@ -1,6 +1,8 @@
 // Release builds on Windows get no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod install;
+
 const PRODUCT_PAGE_BASE: &str = "https://novasuite.coding4pizza.com/";
 
 /// Same rule as the catalog (NOV-002 "Injection safety"): the slug comes from

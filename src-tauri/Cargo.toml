@@ -19,8 +19,31 @@ tauri-build = { version = "=2.7.6", features = [] }
 tauri = { version = "=2.12.7", features = ["tray-icon"] }
 # Starting the app again shows the window that is already open (warm open).
 tauri-plugin-single-instance = "=2.5.5"
+# Install engine (NOV-071). reqwest, serde_json, sha2, base64 and tempfile are
+# the versions the build already resolves; only the TLS backend is new.
+# reqwest: HTTPS download of manifests and installers. native-tls uses the OS
+# TLS stack (SChannel, Secure Transport) and the OS trust store.
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "native-tls"] }
+# Reads the JSON release manifests and builds the progress event payload.
+serde_json = "=1.0.154"
+# Checks the sha512/sha256 from the release manifest.
+sha2 = "=0.10.9"
+# Decodes the base64 sha512 of electron-builder manifests.
+base64 = "=0.23.1"
+# A new, user-only temp folder per install that is removed in every outcome.
+tempfile = "=3.27.0"
 
 [target.'cfg(windows)'.dependencies]
 # Reads the Uninstall registry keys to find installed Nova apps. Same version
 # the build already uses (through embed-resource), so nothing new is fetched.
 winreg = "=0.56.0"
+# WinVerifyTrust and the signer name for the Authenticode check (NOV-071).
+# Same version the build already resolves; only API features are added.
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+] }
