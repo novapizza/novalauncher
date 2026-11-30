@@ -56,6 +56,21 @@ test("installed status pill takes its colours from both themes", () => {
   }
 });
 
+test("install progress, success and error take their colours from both themes", () => {
+  const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.install-[^{}]*)\{([^}]*)\}/gm)];
+  assert.ok(rules.length >= 3, "install state rules exist");
+  for (const selector of [".install-status.success", ".install-status.error", ".install-progress"]) {
+    assert.ok(rules.some((m) => m[2].includes(selector)), `rule for ${selector}`);
+  }
+  for (const [, , selector, body] of rules) {
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${selector.trim()} uses theme variables, not raw colours`);
+    for (const [, name] of body.matchAll(/var\((--[\w-]+)\)/g)) {
+      if (name.startsWith("--radius")) continue;
+      for (const theme of ["dark", "light"]) assert.ok(themeVars(theme).includes(name), `${theme} theme sets ${name}`);
+    }
+  }
+});
+
 test("card grid changes how many cards fit per row with the window width", () => {
   assert.match(rule(".card-grid")["grid-template-columns"], /^repeat\(auto-(fill|fit), minmax\(\d+(\.\d+)?rem, 1fr\)\)$/);
 });
