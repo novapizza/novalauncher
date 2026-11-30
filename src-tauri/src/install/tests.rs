@@ -770,6 +770,39 @@ fn installs_a_portable_zip_into_the_programs_folder_after_checking_its_exe() {
 }
 
 #[test]
+fn replaces_a_portable_install_whole_and_leaves_no_staging_folders() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"new".to_vec())];
+    write_file(&fake.programs().join("NovaKey").join("NovaKey.exe"), b"old");
+    write_file(&fake.programs().join("NovaKey").join("stale.dll"), b"old");
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(entries(&fake.programs()), vec!["NovaKey"]);
+    assert_eq!(entries(&fake.programs().join("NovaKey")), vec!["NovaKey.exe"]);
+    assert_eq!(fs::read(fake.programs().join("NovaKey").join("NovaKey.exe")).unwrap(), b"new");
+}
+
+/// A running NovaKey.exe keeps its folder from being moved. The install must
+/// fail without touching the installed copy.
+#[cfg(windows)]
+#[test]
+fn leaves_the_installed_portable_app_intact_when_it_cannot_be_replaced() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"new".to_vec()), ("added.dll".into(), b"new".to_vec())];
+    let installed = fake.programs().join("NovaKey");
+    write_file(&installed.join("NovaKey.exe"), b"old");
+    // Like a running program: others may read it, not write, delete or move it.
+    let _running = fs::OpenOptions::new().read(true).share_mode(1).open(installed.join("NovaKey.exe")).unwrap();
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert_eq!(entries(&fake.programs()), vec!["NovaKey"]);
+    assert_eq!(entries(&installed), vec!["NovaKey.exe"]);
+    assert_eq!(fs::read(installed.join("NovaKey.exe")).unwrap(), b"old");
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
 fn refuses_a_zip_with_an_entry_outside_its_folder_before_extracting() {
     let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
     fake.zip_files = vec![("NovaKey.exe".into(), b"exe".to_vec()), ("../evil.exe".into(), b"x".to_vec())];
