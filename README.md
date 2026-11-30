@@ -223,11 +223,38 @@ is in `src-tauri/src/install/` (NOV-071).
   while the card says "Installing", as it runs on the copy about to be
   moved into place.
 
-Current gap: no source publishes the expected Windows Authenticode
-publisher or macOS Team ID of any Nova app, and these are never guessed. Until
-they are added to `PRODUCTS` in `src-tauri/src/install/mod.rs`, every install
-stops at once with a "cannot install, missing data" error, before anything is
-downloaded.
+### Pinned signers and current gaps
+
+The expected Windows Authenticode publisher and macOS Team ID of each app
+are compiled into `PRODUCTS` in `src-tauri/src/install/mod.rs`. They are
+never guessed. The build configs of the Nova apps read them from CI secrets
+(`AZURE_PUBLISHER_NAME`, `APPLE_TEAM_ID`), and novasuite does not list them,
+so the only values pinned are the ones read from a signed build on the
+development machine (NOV-076):
+
+| App | Windows publisher | Read from |
+|---|---|---|
+| Lumia | `CreativeForce inc` | `lumia/release/Lumia Setup 1.1.4.exe` |
+| NovaKey | `Creativeforce.io, Inc.` | `novakey/build/NovaKey.exe` (the file its release zips) |
+
+The value is the common name of the signing certificate, which is what
+Windows shows as the signer. Lumia and NovaKey use two different
+certificates.
+
+Every other install stops at once with a "cannot install, missing data"
+error, before anything is downloaded. To make these apps installable, add the
+missing value to `PRODUCTS`:
+
+- **Windows publisher** (the signer's common name, as in the table above):
+  NovaPad, NovaGitX, nmtr, NovaQuire. NovaProxy also needs it, and has no
+  known installer type either, so its silent switch is missing too.
+- **macOS Team ID** (the 10-character `TeamIdentifier` that
+  `codesign -dv` prints for the app): NovaPad, Lumia, NovaFinder, NovaGitX,
+  nmtr, NovaProxy, NovaQuire.
+- **Appcast only** (NovaClipboard, and NovaKey on macOS): even with a Team
+  ID these stay blocked. A Sparkle appcast carries no hash, only an
+  edSignature, and novasuite does not publish the Sparkle public key to
+  check it with.
 
 ## Installed apps
 
