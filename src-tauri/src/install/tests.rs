@@ -130,6 +130,8 @@ struct Fake {
     zip_files: Vec<(String, Vec<u8>)>,
     dmg_app: Option<&'static str>,
     mount_outside: bool,
+    /// hdiutil mounts the image but its output names no mount point.
+    mount_unreported: bool,
     app_signature: Result<(), String>,
     app_dirs: Vec<PathBuf>,
     calls: RefCell<Vec<String>>,
@@ -155,6 +157,7 @@ impl Fake {
             zip_files: Vec::new(),
             dmg_app: Some("NovaPad.app"),
             mount_outside: false,
+            mount_unreported: false,
             app_signature: Ok(()),
             app_dirs,
             calls: RefCell::new(Vec::new()),
@@ -274,11 +277,14 @@ impl System for Fake {
         if let Some(app) = self.dmg_app {
             write_file(&mount.join(app).join("Contents").join("Info.plist"), b"new");
         }
+        if self.mount_unreported {
+            return Err("hdiutil reported no mount point".into());
+        }
         Ok(mount)
     }
 
     fn detach_dmg(&self, mount: &Path) -> Result<(), String> {
-        self.log("detach_dmg".into());
+        self.log(format!("detach_dmg {}", mount.file_name().unwrap_or_default().to_string_lossy()));
         fs::remove_dir_all(mount).map_err(|error| error.to_string())
     }
 
@@ -918,6 +924,17 @@ fn refuses_a_mount_point_outside_the_install_temp_folder() {
     assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
     assert!(!fake.called("copy_app"));
     assert!(fake.called("detach_dmg"));
+}
+
+#[test]
+fn detaches_a_dmg_that_mounted_without_reporting_its_mount_point() {
+    let mut fake = mac_fake();
+    fake.mount_unreported = true;
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(!fake.called("copy_app"));
+    assert!(fake.calls().contains(&"detach_dmg dmg.Ab12".to_string()), "{:?}", fake.calls());
+    assert!(fake.temp_is_empty());
 }
 
 #[test]
