@@ -39,7 +39,8 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 
 /// One installed program: (DisplayName, DisplayVersion, InstallLocation), as
 /// Windows lists it under the Uninstall registry keys. The UI matches these
-/// with novasuite's launch ids (src/ui/installed.js).
+/// with novasuite's launch ids (src/ui/installed.js). On macOS the same three
+/// fields come from an app's Info.plist (see `mac_app_entry`).
 type Program = (String, String, String);
 
 /// An Uninstall entry without a display name is not shown as a program by
@@ -96,14 +97,131 @@ fn read_installed_programs() -> Vec<Program> {
     programs
 }
 
-/// Detection covers Windows only for now; elsewhere no program is reported.
-#[cfg(not(windows))]
+/// An Info.plist is a few KB; a larger file is not read (NOV-002 caps reads).
+#[cfg(any(target_os = "macos", test))]
+const MAX_INFO_PLIST_BYTES: usize = 1024 * 1024;
+
+/// One installed macOS app as a [`Program`]: (CFBundleName,
+/// CFBundleShortVersionString, path of the .app), read from its Info.plist.
+/// The UI matches programs by product name (src/ui/installed.js), and the Nova
+/// apps' bundle name is that product name (electron-builder and Tauri set it
+/// from productName), so a Mac app is matched the same way as a Windows one.
+#[cfg(any(target_os = "macos", test))]
+fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Program> {
+    let app = app_path.display();
+    if info_plist.len() > MAX_INFO_PLIST_BYTES {
+        eprintln!("novalauncher: skipped {app}: its Info.plist is larger than {MAX_INFO_PLIST_BYTES} bytes");
+        return None;
+    }
+    let info = match plist::Value::from_reader(std::io::Cursor::new(info_plist)) {
+        Ok(info) => info,
+        Err(error) => {
+            eprintln!("novalauncher: skipped {app}: could not read its Info.plist: {error}");
+            return None;
+        }
+    };
+    let info = info.as_dictionary()?;
+    let text = |key: &str| info.get(key).and_then(plist::Value::as_string).map(str::to_owned);
+    program_entry(
+        text("CFBundleName"),
+        text("CFBundleShortVersionString"),
+        Some(app_path.to_string_lossy().into_owned()),
+    )
+}
+
+/// The folders macOS apps are installed in: for all users, and for this user.
+#[cfg(any(target_os = "macos", test))]
+fn mac_app_folders(home: Option<&std::ffi::OsStr>) -> Vec<std::path::PathBuf> {
+    let mut folders = vec![std::path::PathBuf::from("/Applications")];
+    // HOME comes from the environment: a relative one would read from the
+    // current folder, so only a rooted path is used.
+    if let Some(home) = home.map(std::path::Path::new).filter(|home| home.has_root()) {
+        folders.push(home.join("Applications"));
+    }
+    folders
+}
+
+/// Lists the .app bundles at the top of each folder and reads their
+/// Info.plist. The file system is reached only through the two functions
+/// passed in: list_folder gives the names in a folder, read_file a file's bytes.
+#[cfg(any(target_os = "macos", test))]
+fn find_mac_apps(
+    folders: &[std::path::PathBuf],
+    list_folder: impl Fn(&std::path::Path) -> std::io::Result<Vec<std::ffi::OsString>>,
+    read_file: impl Fn(&std::path::Path) -> std::io::Result<Vec<u8>>,
+) -> Vec<Program> {
+    let mut apps = Vec::new();
+    for folder in folders {
+        let names = match list_folder(folder) {
+            Ok(names) => names,
+            // A missing folder only means nothing was installed there.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                eprintln!("novalauncher: could not read {}: {error}", folder.display());
+                continue;
+            }
+        };
+        for name in names {
+            let app = folder.join(name);
+            if app.extension() != Some(std::ffi::OsStr::new("app")) {
+                continue;
+            }
+            let info_plist = app.join("Contents").join("Info.plist");
+            match read_file(&info_plist) {
+                Ok(bytes) => apps.extend(mac_app_entry(&bytes, &app)),
+                Err(error) => {
+                    eprintln!("novalauncher: could not read {}: {error}", info_plist.display())
+                }
+            }
+        }
+    }
+    apps
+}
+
+/// The .app bundles in /Applications and ~/Applications. Only reads folder
+/// listings and Info.plist files; nothing is run.
+#[cfg(target_os = "macos")]
+fn read_installed_programs() -> Vec<Program> {
+    let home = std::env::var_os("HOME");
+    find_mac_apps(&mac_app_folders(home.as_deref()), folder_names, read_info_plist)
+}
+
+/// The names in a folder on disk. An entry that cannot be read is skipped.
+#[cfg(any(target_os = "macos", test))]
+fn folder_names(folder: &std::path::Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        match entry {
+            Ok(entry) => names.push(entry.file_name()),
+            Err(error) => {
+                eprintln!("novalauncher: could not read an entry of {}: {error}", folder.display())
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// A file's bytes, read up to one byte past the Info.plist limit: enough for
+/// mac_app_entry to refuse a larger file without reading all of it.
+#[cfg(any(target_os = "macos", test))]
+fn read_info_plist(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_INFO_PLIST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Detection covers Windows and macOS; elsewhere no program is reported.
+#[cfg(not(any(windows, target_os = "macos")))]
 fn read_installed_programs() -> Vec<Program> {
     Vec::new()
 }
 
 /// Lists installed programs for the UI, which asks after first paint. Async
-/// and on a blocking thread, so reading the registry never holds up the window.
+/// and on a blocking thread, so reading the registry (or, on macOS, the app
+/// folders) never holds up the window.
 #[tauri::command]
 async fn installed_programs() -> Result<Vec<Program>, String> {
     tauri::async_runtime::spawn_blocking(read_installed_programs)
@@ -237,7 +355,274 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{product_page_url, program_entry, tray_action, TrayAction};
+    use super::{
+        find_mac_apps, folder_names, read_info_plist, mac_app_entry, mac_app_folders, product_page_url, program_entry, tray_action,
+        Program, TrayAction, MAX_INFO_PLIST_BYTES,
+    };
+    use std::collections::HashMap;
+    use std::ffi::{OsStr, OsString};
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    /// An Info.plist in XML, as Xcode and electron-builder write it.
+    fn xml_info_plist(entries: &str) -> Vec<u8> {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>{entries}</dict></plist>"#
+        )
+        .into_bytes()
+    }
+
+    fn lossy(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn reads_name_version_and_path_of_a_mac_app() {
+        let app = Path::new("/Applications").join("NovaPad.app");
+        let plist = xml_info_plist(
+            "<key>CFBundleIdentifier</key><string>com.novapad.app</string>\
+             <key>CFBundleName</key><string>NovaPad</string>\
+             <key>CFBundleShortVersionString</key><string>1.6.18</string>\
+             <key>CFBundleVersion</key><string>1618</string>",
+        );
+
+        assert_eq!(
+            mac_app_entry(&plist, &app),
+            Some(("NovaPad".into(), "1.6.18".into(), lossy(&app)))
+        );
+    }
+
+    #[test]
+    fn reads_a_binary_info_plist() {
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleName".into(), "NovaQuire".into());
+        info.insert("CFBundleShortVersionString".into(), "0.3.0".into());
+        let mut binary = Vec::new();
+        plist::Value::Dictionary(info).to_writer_binary(&mut binary).unwrap();
+        let app = Path::new("/Applications").join("NovaQuire.app");
+
+        assert_eq!(
+            mac_app_entry(&binary, &app),
+            Some(("NovaQuire".into(), "0.3.0".into(), lossy(&app)))
+        );
+    }
+
+    #[test]
+    fn keeps_a_mac_app_without_a_version_as_empty_text() {
+        let app = Path::new("/Applications").join("nmtr.app");
+        let plist = xml_info_plist("<key>CFBundleName</key><string>nmtr</string>");
+
+        assert_eq!(
+            mac_app_entry(&plist, &app),
+            Some(("nmtr".into(), String::new(), lossy(&app)))
+        );
+    }
+
+    #[test]
+    fn skips_a_mac_app_without_a_text_name() {
+        let app = Path::new("/Applications").join("Odd.app");
+        for entries in [
+            "<key>CFBundleIdentifier</key><string>com.odd.app</string>",
+            "<key>CFBundleName</key><integer>7</integer>",
+            "<key>CFBundleName</key><string>  </string>",
+        ] {
+            assert_eq!(mac_app_entry(&xml_info_plist(entries), &app), None, "{entries}");
+        }
+    }
+
+    #[test]
+    fn skips_an_info_plist_that_is_not_a_dictionary_or_not_a_plist() {
+        let app = Path::new("/Applications").join("Odd.app");
+        let array = br#"<?xml version="1.0"?><plist version="1.0"><array/></plist>"#;
+        for bytes in [&b""[..], b"not a plist", b"<plist><dict><key>", &array[..]] {
+            assert_eq!(mac_app_entry(bytes, &app), None);
+        }
+    }
+
+    #[test]
+    fn skips_an_info_plist_larger_than_the_read_limit() {
+        let app = Path::new("/Applications").join("Big.app");
+        let padding = "<key>Pad</key><string>x</string>".repeat(MAX_INFO_PLIST_BYTES / 30);
+        let plist = xml_info_plist(&format!(
+            "<key>CFBundleName</key><string>Big</string>{padding}"
+        ));
+        assert!(plist.len() > MAX_INFO_PLIST_BYTES);
+
+        assert_eq!(mac_app_entry(&plist, &app), None);
+    }
+
+    #[test]
+    fn looks_in_the_shared_and_the_user_applications_folders() {
+        assert_eq!(
+            mac_app_folders(Some(OsStr::new("/Users/ana"))),
+            vec![PathBuf::from("/Applications"), Path::new("/Users/ana").join("Applications")]
+        );
+    }
+
+    #[test]
+    fn looks_only_in_the_shared_folder_without_a_usable_home() {
+        for home in [None, Some(OsStr::new("")), Some(OsStr::new("relative/home"))] {
+            assert_eq!(mac_app_folders(home), vec![PathBuf::from("/Applications")], "{home:?}");
+        }
+    }
+
+    /// A fake file system: folder listings and file contents by path.
+    struct FakeDisk {
+        folders: HashMap<PathBuf, io::Result<Vec<OsString>>>,
+        files: HashMap<PathBuf, Vec<u8>>,
+    }
+
+    impl FakeDisk {
+        fn new() -> Self {
+            Self { folders: HashMap::new(), files: HashMap::new() }
+        }
+
+        fn folder(mut self, path: &Path, names: &[&str]) -> Self {
+            self.folders.insert(path.into(), Ok(names.iter().map(OsString::from).collect()));
+            self
+        }
+
+        fn unreadable_folder(mut self, path: &Path, kind: io::ErrorKind) -> Self {
+            self.folders.insert(path.into(), Err(io::Error::from(kind)));
+            self
+        }
+
+        fn app(mut self, app: &Path, name: &str, version: &str) -> Self {
+            let plist = xml_info_plist(&format!(
+                "<key>CFBundleName</key><string>{name}</string>\
+                 <key>CFBundleShortVersionString</key><string>{version}</string>"
+            ));
+            self.files.insert(app.join("Contents").join("Info.plist"), plist);
+            self
+        }
+
+        fn find(&self, folders: &[PathBuf]) -> Vec<Program> {
+            find_mac_apps(
+                folders,
+                |path| match self.folders.get(path) {
+                    Some(Ok(names)) => Ok(names.clone()),
+                    Some(Err(error)) => Err(io::Error::from(error.kind())),
+                    None => Err(io::Error::from(io::ErrorKind::NotFound)),
+                },
+                |path| self.files.get(path).cloned().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)),
+            )
+        }
+    }
+
+    #[test]
+    fn finds_the_apps_in_both_applications_folders() {
+        let shared = PathBuf::from("/Applications");
+        let user = Path::new("/Users/ana").join("Applications");
+        let disk = FakeDisk::new()
+            .folder(&shared, &["NovaPad.app"])
+            .folder(&user, &["Lumia.app"])
+            .app(&shared.join("NovaPad.app"), "NovaPad", "1.6.18")
+            .app(&user.join("Lumia.app"), "Lumia", "3.0.0");
+
+        assert_eq!(
+            disk.find(&[shared.clone(), user.clone()]),
+            vec![
+                ("NovaPad".into(), "1.6.18".into(), lossy(&shared.join("NovaPad.app"))),
+                ("Lumia".into(), "3.0.0".into(), lossy(&user.join("Lumia.app"))),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_only_app_bundles_in_a_folder() {
+        let shared = PathBuf::from("/Applications");
+        let disk = FakeDisk::new()
+            .folder(&shared, &[".DS_Store", "Utilities", "NovaPad.app.zip", "notes.txt", "nmtr.app"])
+            .app(&shared.join("Utilities"), "Utilities", "1.0")
+            .app(&shared.join("NovaPad.app.zip"), "NovaPad", "1.6.18")
+            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6");
+
+        assert_eq!(
+            disk.find(&[shared.clone()]),
+            vec![("nmtr".into(), "1.0.6".into(), lossy(&shared.join("nmtr.app")))]
+        );
+    }
+
+    #[test]
+    fn skips_a_missing_or_unreadable_folder_and_reads_the_others() {
+        let missing = Path::new("/Users/ana").join("Applications");
+        let denied = PathBuf::from("/Denied");
+        let shared = PathBuf::from("/Applications");
+        let disk = FakeDisk::new()
+            .unreadable_folder(&denied, io::ErrorKind::PermissionDenied)
+            .folder(&shared, &["nmtr.app"])
+            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6");
+
+        assert_eq!(
+            disk.find(&[missing, denied, shared.clone()]),
+            vec![("nmtr".into(), "1.0.6".into(), lossy(&shared.join("nmtr.app")))]
+        );
+    }
+
+    #[test]
+    fn skips_an_app_whose_info_plist_is_missing_or_invalid() {
+        let shared = PathBuf::from("/Applications");
+        let mut disk = FakeDisk::new()
+            .folder(&shared, &["Broken.app", "Empty.app", "nmtr.app"])
+            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6");
+        disk.files.insert(shared.join("Broken.app").join("Contents").join("Info.plist"), b"<plist".to_vec());
+
+        assert_eq!(
+            disk.find(&[shared.clone()]),
+            vec![("nmtr".into(), "1.0.6".into(), lossy(&shared.join("nmtr.app")))]
+        );
+    }
+
+    /// A new, empty folder under the OS temp folder, removed when dropped.
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("novalauncher-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn finds_an_app_bundle_on_a_real_disk() {
+        let folder = TempFolder::new("disk-apps");
+        let contents = folder.0.join("NovaPad.app").join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            xml_info_plist(
+                "<key>CFBundleName</key><string>NovaPad</string>\
+                 <key>CFBundleShortVersionString</key><string>1.6.18</string>",
+            ),
+        )
+        .unwrap();
+        std::fs::write(folder.0.join("notes.txt"), "not an app").unwrap();
+        let missing = folder.0.join("missing");
+
+        assert_eq!(
+            find_mac_apps(&[missing, folder.0.clone()], folder_names, read_info_plist),
+            vec![("NovaPad".into(), "1.6.18".into(), lossy(&folder.0.join("NovaPad.app")))]
+        );
+    }
+
+    #[test]
+    fn reads_no_more_of_a_file_than_one_byte_past_the_limit() {
+        let folder = TempFolder::new("disk-big");
+        let file = folder.0.join("Info.plist");
+        std::fs::write(&file, vec![b'x'; MAX_INFO_PLIST_BYTES + 100]).unwrap();
+
+        assert_eq!(read_info_plist(&file).unwrap().len(), MAX_INFO_PLIST_BYTES + 1);
+    }
 
     #[test]
     fn keeps_an_installed_program_with_its_version_and_folder() {
