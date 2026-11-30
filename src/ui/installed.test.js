@@ -9,8 +9,13 @@ const nmtr = { slug: "nmtr", launch: { status: "known", windows: { appId: "com.n
 const novapdf = { slug: "novapdf", launch: { status: "known", mac: { bundleId: "io.novapdf.app" } } };
 const cirrus = { slug: "cirrus", launch: { status: "missing" } };
 
-// [DisplayName, DisplayVersion, InstallLocation] of an Uninstall registry entry.
-const program = (name, version = "", location = "") => [name, version, location];
+// [DisplayName, DisplayVersion, InstallLocation, bundle id] of an Uninstall
+// registry entry. Windows has no bundle id, so the shell sends "".
+const program = (name, version = "", location = "") => [name, version, location, ""];
+
+// [CFBundleName, CFBundleShortVersionString, path of the .app, CFBundleIdentifier]
+// of a macOS app in /Applications or ~/Applications.
+const macApp = (name, version, path, bundleId) => [name, version, path, bundleId];
 
 test("finds a product whose Windows product name is an installed program", () => {
   const installed = detectInstalled([novapad, nmtr], [program("NovaPad", "1.6.18", "C:\\Apps\\NovaPad")]);
@@ -36,6 +41,24 @@ test("ignores products without Windows launch ids", () => {
   assert.deepEqual(installed, {});
 });
 
+test("finds a mac-only product whose bundle id is an installed app's bundle id", () => {
+  const installed = detectInstalled(
+    [novapdf, novapad],
+    [macApp("NovaQuire", "0.3.0", "/Applications/NovaQuire.app", "io.novapdf.app")],
+  );
+
+  assert.deepEqual(installed, { novapdf: { version: "0.3.0", location: "/Applications/NovaQuire.app" } });
+});
+
+test("does not take an app with another bundle id or none for a mac-only product", () => {
+  const apps = [
+    macApp("NovaPDF", "0.3.0", "/Applications/NovaPDF.app", "io.novapdf.app.helper"),
+    macApp("NovaPDF", "0.3.0", "/Applications/Other.app", ""),
+  ];
+
+  assert.deepEqual(detectInstalled([novapdf], apps), {});
+});
+
 test("keeps an installed product but drops a version that is not a plain version string", () => {
   const installed = detectInstalled([novapad], [program("NovaPad", "<b>1</b>")]);
 
@@ -43,7 +66,15 @@ test("keeps an installed product but drops a version that is not a plain version
 });
 
 test("skips malformed program entries from the shell", () => {
-  const entries = [null, "NovaPad", [42, "1.0.0", ""], ["NovaPad"], program("nmtr", "1.0.6")];
+  const entries = [
+    null,
+    "NovaPad",
+    [42, "1.0.0", "", ""],
+    ["NovaPad"],
+    ["NovaPad", "1.0.0", ""],
+    ["NovaPad", "1.0.0", "", 7],
+    program("nmtr", "1.0.6"),
+  ];
 
   assert.deepEqual(detectInstalled([novapad, nmtr], entries), { nmtr: { version: "1.0.6", location: "" } });
 });
@@ -109,6 +140,21 @@ test("shows the NovaQuire card as installed, with no Install button, for an exis
   assert.match(html, /class="status-pill installed"[^>]*>Installed · v0\.3\.0</);
   assert.doesNotMatch(html, /Available/);
   assert.doesNotMatch(html, /data-action="open-page"/);
+});
+
+test("shows NovaFinder, NovaClipboard and NovaKey as installed on macOS from their bundle ids", () => {
+  const html = appsWithPrograms(
+    [
+      macApp("NovaFinder", "1.2.0", "/Applications/NovaFinder.app", "com.novafinder.app"),
+      macApp("NovaClipboard", "2.0.1", "/Users/ana/Applications/NovaClipboard.app", "io.haunc.NovaClipboard"),
+      macApp("NovaKey", "0.3.7", "/Applications/NovaKey.app", "com.novakey.inputmethod"),
+    ],
+    "installed",
+  );
+
+  const slugs = [...html.matchAll(/<article class="app-card[^"]*" data-slug="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(slugs.sort(), ["novaclipboard", "novafinder", "novakey"]);
+  assert.match(card(html, "novafinder"), /class="status-pill installed"[^>]*>Installed · v1\.2\.0</);
 });
 
 test("lists NovaQuire under the Installed filter for an existing install", () => {
