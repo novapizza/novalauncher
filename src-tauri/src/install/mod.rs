@@ -921,9 +921,8 @@ fn download_and_install(
             }
             system.verify_authenticode(&exe, publisher).map_err(InstallError::Signature)?;
             report(Progress::Installing);
-            let target = system.programs_dir().map_err(InstallError::Install)?.join(portable.folder);
-            copy_tree(&dir, &target)
-                .map_err(|error| InstallError::Install(format!("could not copy into {}: {error}", target.display())))
+            let programs = system.programs_dir().map_err(InstallError::Install)?;
+            install_folder(&dir, &programs, OsStr::new(portable.folder))
         }
         Package::Dmg { team_id, bundle_id } => install_from_dmg(system, &file, work, team_id, bundle_id, report),
         Package::MacZip { team_id, bundle_id } => {
@@ -968,6 +967,26 @@ fn extract_zip(system: &dyn System, zip: &Path, work: &Path) -> Result<PathBuf, 
         .extract_zip(zip, &dir)
         .map_err(|error| InstallError::Install(format!("could not extract the zip: {error}")))?;
     Ok(dir)
+}
+
+/// Copies the extracted zip into a hidden staging folder next to the install
+/// folder, then swaps it in with `replace`. A failure at any step leaves the
+/// installed copy as it was (for example while the app runs and its folder
+/// cannot be moved), and files the new version dropped do not linger.
+fn install_folder(from: &Path, programs: &Path, folder: &OsStr) -> Result<(), InstallError> {
+    let staging = programs.join(hidden(folder, "novalauncher-new"));
+    let dest = programs.join(folder);
+    let placed = fs::create_dir_all(programs)
+        .and_then(|()| remove_if_present(&staging))
+        .and_then(|()| copy_tree(from, &staging))
+        .and_then(|()| replace(&staging, &dest, &programs.join(hidden(folder, "novalauncher-old"))));
+    if let Err(error) = placed {
+        if let Err(cleanup) = remove_if_present(&staging) {
+            eprintln!("novalauncher: could not remove {}: {cleanup}", staging.display());
+        }
+        return Err(InstallError::Install(format!("could not install into {}: {error}", dest.display())));
+    }
+    Ok(())
 }
 
 /// Copies files and folders; refuses links, which a portable app has no use for.
