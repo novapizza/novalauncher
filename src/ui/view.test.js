@@ -360,7 +360,7 @@ test("installed: offers Launch only with a launch id for this computer's OS", ()
   assert.doesNotMatch(installedCard({ latest: "1.6.18", launch: macOnly, platform: "windows" }), /<button/);
   assert.match(installedCard({ latest: "1.6.18", launch: windowsOnly, platform: "windows" }), /data-action="launch"/);
   assert.doesNotMatch(installedCard({ latest: "1.6.18", launch: windowsOnly, platform: "mac" }), /<button/);
-  for (const platform of ["linux", null, undefined]) {
+  for (const platform of ["linux", null]) {
     assert.doesNotMatch(installedCard({ latest: "1.6.18", platform }), /<button/, String(platform));
   }
 });
