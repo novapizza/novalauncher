@@ -154,14 +154,6 @@ svg {
   height: 2rem;
 }
 
-.brand-mark rect {
-  fill: var(--nav-active-bg);
-}
-
-.brand-mark path {
-  stroke: var(--nav-active-text);
-}
-
 .brand-name {
   display: block;
   font: 600 18px/26px var(--font-head);
