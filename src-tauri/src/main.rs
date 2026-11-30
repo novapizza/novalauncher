@@ -39,7 +39,8 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 
 /// One installed program: (DisplayName, DisplayVersion, InstallLocation), as
 /// Windows lists it under the Uninstall registry keys. The UI matches these
-/// with novasuite's launch ids (src/ui/installed.js).
+/// with novasuite's launch ids (src/ui/installed.js). On macOS the same three
+/// fields come from an app's Info.plist (see `mac_app_entry`).
 type Program = (String, String, String);
 
 /// An Uninstall entry without a display name is not shown as a program by
@@ -96,14 +97,131 @@ fn read_installed_programs() -> Vec<Program> {
     programs
 }
 
-/// Detection covers Windows only for now; elsewhere no program is reported.
-#[cfg(not(windows))]
+/// An Info.plist is a few KB; a larger file is not read (NOV-002 caps reads).
+#[cfg(any(target_os = "macos", test))]
+const MAX_INFO_PLIST_BYTES: usize = 1024 * 1024;
+
+/// One installed macOS app as a [`Program`]: (CFBundleName,
+/// CFBundleShortVersionString, path of the .app), read from its Info.plist.
+/// The UI matches programs by product name (src/ui/installed.js), and the Nova
+/// apps' bundle name is that product name (electron-builder and Tauri set it
+/// from productName), so a Mac app is matched the same way as a Windows one.
+#[cfg(any(target_os = "macos", test))]
+fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Program> {
+    let app = app_path.display();
+    if info_plist.len() > MAX_INFO_PLIST_BYTES {
+        eprintln!("novalauncher: skipped {app}: its Info.plist is larger than {MAX_INFO_PLIST_BYTES} bytes");
+        return None;
+    }
+    let info = match plist::Value::from_reader(std::io::Cursor::new(info_plist)) {
+        Ok(info) => info,
+        Err(error) => {
+            eprintln!("novalauncher: skipped {app}: could not read its Info.plist: {error}");
+            return None;
+        }
+    };
+    let info = info.as_dictionary()?;
+    let text = |key: &str| info.get(key).and_then(plist::Value::as_string).map(str::to_owned);
+    program_entry(
+        text("CFBundleName"),
+        text("CFBundleShortVersionString"),
+        Some(app_path.to_string_lossy().into_owned()),
+    )
+}
+
+/// The folders macOS apps are installed in: for all users, and for this user.
+#[cfg(any(target_os = "macos", test))]
+fn mac_app_folders(home: Option<&std::ffi::OsStr>) -> Vec<std::path::PathBuf> {
+    let mut folders = vec![std::path::PathBuf::from("/Applications")];
+    // HOME comes from the environment: a relative one would read from the
+    // current folder, so only a rooted path is used.
+    if let Some(home) = home.map(std::path::Path::new).filter(|home| home.has_root()) {
+        folders.push(home.join("Applications"));
+    }
+    folders
+}
+
+/// Lists the .app bundles at the top of each folder and reads their
+/// Info.plist. The file system is reached only through the two functions
+/// passed in: list_folder gives the names in a folder, read_file a file's bytes.
+#[cfg(any(target_os = "macos", test))]
+fn find_mac_apps(
+    folders: &[std::path::PathBuf],
+    list_folder: impl Fn(&std::path::Path) -> std::io::Result<Vec<std::ffi::OsString>>,
+    read_file: impl Fn(&std::path::Path) -> std::io::Result<Vec<u8>>,
+) -> Vec<Program> {
+    let mut apps = Vec::new();
+    for folder in folders {
+        let names = match list_folder(folder) {
+            Ok(names) => names,
+            // A missing folder only means nothing was installed there.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                eprintln!("novalauncher: could not read {}: {error}", folder.display());
+                continue;
+            }
+        };
+        for name in names {
+            let app = folder.join(name);
+            if app.extension() != Some(std::ffi::OsStr::new("app")) {
+                continue;
+            }
+            let info_plist = app.join("Contents").join("Info.plist");
+            match read_file(&info_plist) {
+                Ok(bytes) => apps.extend(mac_app_entry(&bytes, &app)),
+                Err(error) => {
+                    eprintln!("novalauncher: could not read {}: {error}", info_plist.display())
+                }
+            }
+        }
+    }
+    apps
+}
+
+/// The .app bundles in /Applications and ~/Applications. Only reads folder
+/// listings and Info.plist files; nothing is run.
+#[cfg(target_os = "macos")]
+fn read_installed_programs() -> Vec<Program> {
+    let home = std::env::var_os("HOME");
+    find_mac_apps(&mac_app_folders(home.as_deref()), folder_names, read_info_plist)
+}
+
+/// The names in a folder on disk. An entry that cannot be read is skipped.
+#[cfg(any(target_os = "macos", test))]
+fn folder_names(folder: &std::path::Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        match entry {
+            Ok(entry) => names.push(entry.file_name()),
+            Err(error) => {
+                eprintln!("novalauncher: could not read an entry of {}: {error}", folder.display())
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// A file's bytes, read up to one byte past the Info.plist limit: enough for
+/// mac_app_entry to refuse a larger file without reading all of it.
+#[cfg(any(target_os = "macos", test))]
+fn read_info_plist(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_INFO_PLIST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Detection covers Windows and macOS; elsewhere no program is reported.
+#[cfg(not(any(windows, target_os = "macos")))]
 fn read_installed_programs() -> Vec<Program> {
     Vec::new()
 }
 
 /// Lists installed programs for the UI, which asks after first paint. Async
-/// and on a blocking thread, so reading the registry never holds up the window.
+/// and on a blocking thread, so reading the registry (or, on macOS, the app
+/// folders) never holds up the window.
 #[tauri::command]
 async fn installed_programs() -> Result<Vec<Program>, String> {
     tauri::async_runtime::spawn_blocking(read_installed_programs)
