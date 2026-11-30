@@ -178,7 +178,7 @@ Gaps reported by NOV-002, and how they are handled:
 
 | Gap | Handling |
 |---|---|
-| G1/G2: no launch data or app ids in novasuite | novasuite now has launch ids (`launch` in `products.ts`); the snapshot keeps the macOS bundle id and the Windows `appId` and `productName`. An app without any shows "No launch data". There is no Launch button yet. **Install** opens the app's novasuite page (`https://novasuite.coding4pizza.com/<slug>`) in the browser. |
+| G1/G2: no launch data or app ids in novasuite | novasuite now has launch ids (`launch` in `products.ts`); the snapshot keeps the macOS bundle id and the Windows `appId` and `productName`. An app without any shows "No launch data". There is no Launch button yet. **Install** installs the app in place (see "Installing apps" below). |
 | G2b: install location | Found per machine, see "Installed apps" below. |
 | G3: no icon files | The icon is drawn from novasuite's glyph and hue, without the blur filters. If either is missing or invalid, the first letter of the name is shown instead. |
 | G4: no `/products` endpoint | A build-time copy is used (`npm run sync`). There is no runtime fetch of the list. |
@@ -188,6 +188,46 @@ Safety rules from NOV-002: slugs must match `^[a-z0-9-]{1,40}$` (checked
 again in Rust), only `https` manifests are used, manifest reads are capped at
 1 MB, and versions must be plain version strings. All text is HTML-escaped.
 The app never runs a command string from data.
+
+## Installing apps
+
+**Install** on a card installs the app silently, with no installer window
+and no questions. The launcher reads the app's release manifest, downloads
+the installer for this OS and checks it before it runs anything. The engine
+is in `src-tauri/src/install/` (NOV-071).
+
+- **Checks.** The download must match the sha512 or sha256 hash in the
+  release manifest. On Windows, the installer (or the `.exe` inside a zip)
+  must also carry a trusted Authenticode signature from the expected
+  publisher. On macOS, the app must pass `codesign`, Gatekeeper (`spctl`)
+  and have the expected Team ID and bundle id.
+- **Where apps go on Windows.** `.exe` (NSIS) installers run with `/S` and
+  `.msi` installers with `msiexec /qn`; each installer puts the app in its
+  own default folder. An app shipped as a zip (NovaKey) is copied to
+  `%LOCALAPPDATA%\Programs\<app>`.
+- **Where apps go on macOS.** The `.app` from a `.dmg` or `.zip` is copied to
+  `/Applications`, or to `~/Applications` when `/Applications` cannot be
+  written. `.pkg` releases are not installed (they need admin rights).
+- **On the card.** While it runs, the card shows a progress bar
+  (downloading with a percent when the server gives a size, otherwise a
+  moving bar; then verifying, then installing) and the button is disabled,
+  so the same app cannot be installed twice at once. On success, the
+  launcher looks for installed apps again, and the card shows **Installed**
+  with its version and no Install button. From then on the card follows
+  what that lookup finds: an app it cannot find gets its Install button
+  back.
+- **On failure.** Nothing is installed: a download that fails a check is
+  deleted, and the temp folder is removed in every case. The card shows
+  **Install failed** with a short message (the full text is in its tooltip)
+  and a **Retry** button. On macOS a failed signature check is reported
+  while the card says "Installing", as it runs on the copy about to be
+  moved into place.
+
+Current gap: no source publishes the expected Windows Authenticode
+publisher or macOS Team ID of any Nova app, and these are never guessed. Until
+they are added to `PRODUCTS` in `src-tauri/src/install/mod.rs`, every install
+stops at once with a "cannot install, missing data" error, before anything is
+downloaded.
 
 ## Installed apps
 
