@@ -124,14 +124,10 @@ function installAction(p, install, verb = INSTALL) {
 
 const isInProgress = (install) => Boolean(install) && Object.hasOwn(INSTALL_STEPS, install.state);
 
-// Windows ids not yet confirmed as the AppUserModelID of the app's Start menu
-// shortcut: these are Tauri installs, documented only for electron-builder.
-const WINDOWS_LAUNCH_UNCONFIRMED = new Set(["novaproxy", "novapdf"]);
-
 // launch_product (src-tauri/src/launch) needs this OS's id from novasuite.
 function canLaunch(p, platform) {
   if (p.launch.status !== "known") return false;
-  if (platform === "windows") return Boolean(p.launch.windows?.appId) && !WINDOWS_LAUNCH_UNCONFIRMED.has(p.slug);
+  if (platform === "windows") return Boolean(p.launch.windows?.appId);
   if (platform === "mac") return Boolean(p.launch.mac?.bundleId);
   return false;
 }
