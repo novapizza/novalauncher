@@ -240,28 +240,37 @@ The expected Windows Authenticode publisher and macOS Team ID of each app
 are compiled into `PRODUCTS` in `src-tauri/src/install/mod.rs`. They are
 never guessed. The build configs of the Nova apps read them from CI secrets
 (`AZURE_PUBLISHER_NAME`, `APPLE_TEAM_ID`), and novasuite does not list them,
-so the only values pinned are the ones read from a signed build on the
-development machine (NOV-076):
+so the only values pinned are the ones a file on the development machine
+shows (NOV-076, NOV-079):
 
 | App | Windows publisher | Read from |
 |---|---|---|
-| Lumia | `CreativeForce inc` | `lumia/release/Lumia Setup 1.1.4.exe` |
-| NovaKey | `Creativeforce.io, Inc.` | `novakey/build/NovaKey.exe` (the file its release zips) |
+| Lumia | `CreativeForce inc` | leaf certificate of `lumia/release/Lumia Setup 1.1.4.exe` |
+| NovaKey | `Creativeforce.io, Inc.` | leaf certificate of `novakey/build/NovaKey.exe` (the file its release zips) |
+| NovaPad | `CreativeForce inc` | `publisherName: CN=CreativeForce inc` in `notepadandmore/dist/win-unpacked/resources/app-update.yml`, which electron-builder copies from `AZURE_PUBLISHER_NAME` |
 
 The value is the common name of the signing certificate, which is what
 Windows shows as the signer. Lumia and NovaKey use two different
-certificates.
+certificates. For NovaPad no signed build was found (the `NovaPad.exe` next
+to that `app-update.yml` is unsigned). The pinned name is the one NovaPad's
+own updater checks its releases against.
 
-Every other install stops at once with a "cannot install, missing data"
-error, before anything is downloaded. To make these apps installable, add the
-missing value to `PRODUCTS`:
+So today **Install can run on Windows for Lumia, NovaKey and NovaPad**, and
+**on macOS for no app**. Every other install stops at once with a "cannot
+install, missing data" error, before anything is downloaded. To make these
+apps installable, add the missing value to `PRODUCTS`:
 
 - **Windows publisher** (the signer's common name, as in the table above):
-  NovaPad, NovaGitX, nmtr, NovaQuire. NovaProxy also needs it, and has no
-  known installer type either, so its silent switch is missing too.
+  NovaGitX, nmtr, NovaProxy, NovaQuire. Their build configs read it from
+  the `AZURE_PUBLISHER_NAME` secret, and no signed build or recorded value
+  of theirs was found. NovaProxy's `.exe` is now known to be an NSIS
+  installer (its release workflow builds `nsis`), so only the publisher is
+  missing for it.
 - **macOS Team ID** (the 10-character `TeamIdentifier` that
   `codesign -dv` prints for the app): NovaPad, Lumia, NovaFinder, NovaGitX,
-  nmtr, NovaProxy, NovaQuire.
+  nmtr, NovaProxy, NovaQuire. Every build config reads it from the
+  `APPLE_TEAM_ID` secret, and no signed macOS build exists on the
+  development machine.
 - **Appcast only** (NovaClipboard, and NovaKey on macOS): even with a Team
   ID these stay blocked. A Sparkle appcast carries no hash, only an
   edSignature, and novasuite does not publish the Sparkle public key to

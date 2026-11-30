@@ -295,8 +295,11 @@ const fn mac(manifest_url: &'static str, format: ManifestFormat, bundle_id: &'st
 ///   (notepadandmore `electron-builder.yml`), Lumia and NovaGitX
 ///   (`electron-builder.cjs`), nmtr (`electron-builder.yml`) build `nsis`;
 ///   NovaQuire (novapdf `tauri.conf.json`, targets `all`) builds Tauri's
-///   NSIS. NovaProxy's `tauri.conf.json` has no Windows target, so its type
-///   is unknown.
+///   NSIS. NovaProxy's `tauri.conf.json` has no Windows target, but its
+///   release workflow builds `bundles: nsis,msi`
+///   (novaproxy `.github/workflows/release.yml:61`) and its manifest writer
+///   files `_x64-setup.exe` as `kind: "nsis"`
+///   (novaproxy `scripts/write-release-manifest.mjs:45`).
 /// - NovaKey's portable folder and exe: novasuite `launch.windows`
 ///   (`productName` NovaKey, `exe` NovaKey.exe).
 ///
@@ -305,10 +308,16 @@ const fn mac(manifest_url: &'static str, format: ManifestFormat, bundle_id: &'st
 ///   `lumia/release/Lumia Setup 1.1.4.exe` (and its `win-unpacked`
 ///   Lumia.exe). NovaKey: `novakey/build/NovaKey.exe`, the file its release
 ///   workflow signs and zips. The two use different certificates.
+/// - NovaPad's publisher (NOV-079): `CN=CreativeForce inc`, the
+///   `publisherName` electron-builder copied from `AZURE_PUBLISHER_NAME` into
+///   notepadandmore `dist/win-unpacked/resources/app-update.yml:7-8`; its
+///   updater checks new releases against the same name. The common name is
+///   Lumia's signer. The `NovaPad.exe` next to that file is unsigned, so no
+///   NovaPad signature has been seen.
 ///
 /// Gaps, left `None` on purpose (no source shows them; the build configs
-/// read them from CI secrets): the Windows publisher of NovaPad, NovaGitX,
-/// nmtr, NovaProxy and NovaQuire, and every macOS Team ID. For those,
+/// read them from CI secrets): the Windows publisher of NovaGitX, nmtr,
+/// NovaProxy and NovaQuire, and every macOS Team ID. For those,
 /// `install_product` stops with a "missing data" error before any download.
 pub const PRODUCTS: &[Product] = &[
     Product {
@@ -317,7 +326,8 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            None,
+            // notepadandmore dist/win-unpacked/resources/app-update.yml:7-8
+            Some("CreativeForce inc"),
             None,
         ),
         mac: mac(
@@ -408,7 +418,8 @@ pub const PRODUCTS: &[Product] = &[
         windows: win(
             "https://pub-4aa88a825303408b9dd0b955b27b5fc1.r2.dev/latest.yml",
             ManifestFormat::Yaml,
-            None,
+            // novaproxy scripts/write-release-manifest.mjs:45
+            Some(ExeInstaller::Nsis),
             None,
             None,
         ),
