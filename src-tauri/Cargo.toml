@@ -23,6 +23,19 @@ tauri-plugin-single-instance = "=2.5.5"
 # Same version the build already uses (through tauri-utils), so nothing new
 # is fetched. Not limited to macOS so the parsing tests run on any OS.
 plist = "=1.10.4"
+# Install engine (NOV-071). reqwest, serde_json, sha2, base64 and tempfile are
+# the versions the build already resolves; only the TLS backend is new.
+# reqwest: HTTPS download of manifests and installers. native-tls uses the OS
+# TLS stack (SChannel, Secure Transport) and the OS trust store.
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "native-tls"] }
+# Reads the JSON release manifests and builds the progress event payload.
+serde_json = "=1.0.154"
+# Checks the sha512/sha256 from the release manifest.
+sha2 = "=0.10.9"
+# Decodes the base64 sha512 of electron-builder manifests.
+base64 = "=0.23.1"
+# A new, user-only temp folder per install that is removed in every outcome.
+tempfile = "=3.27.0"
 
 [target.'cfg(windows)'.dependencies]
 # Reads the Uninstall registry keys to find installed Nova apps. Same version
