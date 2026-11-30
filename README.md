@@ -240,41 +240,50 @@ The expected Windows Authenticode publisher and macOS Team ID of each app
 are compiled into `PRODUCTS` in `src-tauri/src/install/mod.rs`. They are
 never guessed. The build configs of the Nova apps read them from CI secrets
 (`AZURE_PUBLISHER_NAME`, `APPLE_TEAM_ID`), and novasuite does not list them,
-so the only values pinned are the ones a file on the development machine
-shows (NOV-076, NOV-079):
+so the values pinned are the ones a file on the development machine shows
+(NOV-076, NOV-079) and the CI secret values the owner supplied (NOV-082):
 
 | App | Windows publisher | Read from |
 |---|---|---|
 | Lumia | `CreativeForce inc` | leaf certificate of `lumia/release/Lumia Setup 1.1.4.exe` |
 | NovaKey | `Creativeforce.io, Inc.` | leaf certificate of `novakey/build/NovaKey.exe` (the file its release zips) |
 | NovaPad | `CreativeForce inc` | `publisherName: CN=CreativeForce inc` in `notepadandmore/dist/win-unpacked/resources/app-update.yml`, which electron-builder copies from `AZURE_PUBLISHER_NAME` |
+| nmtr, NovaProxy, NovaQuire | `CreativeForce inc` | the `AZURE_PUBLISHER_NAME` secret (`CN=CreativeForce Inc`), written the way the certificate spells it (see below) |
 
 The value is the common name of the signing certificate, which is what
-Windows shows as the signer. Lumia and NovaKey use two different
+Windows shows as the signer. The check compares it exactly, case included,
+and without the `CN=` that the secret starts with. The certificate on
+Lumia's signed build reads `CreativeForce inc` (lower-case "inc"), and
+NovaPad's recorded secret agrees, so that spelling is pinned. nmtr signs
+through electron-builder's Azure Trusted Signing, as Lumia and NovaPad do.
+NovaProxy and NovaQuire sign through the same Azure account and
+certificate profile secrets. Lumia and NovaKey use two different
 certificates. For NovaPad no signed build was found (the `NovaPad.exe` next
 to that `app-update.yml` is unsigned). The pinned name is the one NovaPad's
 own updater checks its releases against.
 
-So today **Install can run on Windows for Lumia, NovaKey and NovaPad**, and
-**on macOS for no app**. Every other install stops at once with a "cannot
-install, missing data" error, before anything is downloaded. To make these
-apps installable, add the missing value to `PRODUCTS`:
+Every macOS app except the appcast ones is pinned to the Team ID
+`Y5K3N5Y6PY`: the `APPLE_TEAM_ID` secret that all their release workflows
+sign and notarize with.
 
-- **Windows publisher** (the signer's common name, as in the table above):
-  NovaGitX, nmtr, NovaProxy, NovaQuire. Their build configs read it from
-  the `AZURE_PUBLISHER_NAME` secret, and no signed build or recorded value
-  of theirs was found. NovaProxy's `.exe` is now known to be an NSIS
-  installer (its release workflow builds `nsis`), so only the publisher is
-  missing for it.
-- **macOS Team ID** (the 10-character `TeamIdentifier` that
-  `codesign -dv` prints for the app): NovaPad, Lumia, NovaFinder, NovaGitX,
-  nmtr, NovaProxy, NovaQuire. Every build config reads it from the
-  `APPLE_TEAM_ID` secret, and no signed macOS build exists on the
-  development machine.
-- **Appcast only** (NovaClipboard, and NovaKey on macOS): even with a Team
-  ID these stay blocked. A Sparkle appcast carries no hash, only an
-  edSignature, and novasuite does not publish the Sparkle public key to
-  check it with.
+So today Install can run on:
+
+| OS | Apps |
+|---|---|
+| Windows | Lumia, NovaKey, NovaPad, nmtr, NovaProxy, NovaQuire |
+| macOS | NovaPad, Lumia, NovaFinder, NovaGitX, nmtr, NovaProxy, NovaQuire |
+
+Every other install stops at once with a "cannot install, missing data"
+error, before anything is downloaded:
+
+- **NovaGitX on Windows**: no publisher is pinned. Its Windows build signs
+  with `CSC_LINK`, the Apple Developer ID certificate its macOS job uses,
+  not the Azure certificate, so `AZURE_PUBLISHER_NAME` is not its signer.
+  It needs its own signer's common name, or an Azure-signed build.
+- **NovaClipboard, and NovaKey on macOS**: blocked. A Sparkle appcast
+  carries no hash, only an edSignature, and novasuite does not publish the
+  Sparkle public key to check it with. A Team ID would not unblock them, so
+  none is pinned.
 
 ## Installed apps
 
