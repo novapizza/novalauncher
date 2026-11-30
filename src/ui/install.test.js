@@ -36,15 +36,22 @@ function fakeShell() {
 function setup(overrides = {}) {
   const shell = fakeShell();
   const installed = [];
+  const detections = [];
   let changes = 0;
   const installer = createInstaller({
     invoke: shell.invoke,
     listen: shell.listen,
     onChange: () => changes++,
-    onInstalled: (slug) => installed.push(slug),
+    // The detection run after an install, settled by the test.
+    onInstalled: (slug) => {
+      installed.push(slug);
+      const d = deferred();
+      detections.push(d);
+      return d.promise;
+    },
     ...overrides,
   });
-  return { shell, installer, installed, changes: () => changes };
+  return { shell, installer, installed, detections, changes: () => changes };
 }
 
 test("has no install state for a product that was never installed here", () => {
@@ -195,6 +202,52 @@ test("retries after a failure, starting over from an indeterminate state", async
   assert.equal(shell.calls.length, 2);
   assert.deepEqual(installer.states().novapad, { state: "done" });
   assert.deepEqual(installed, ["novapad"]);
+});
+
+test("shows success only until detection has run, then leaves the card to the detected state", async () => {
+  const { shell, installer, detections, changes } = setup();
+  installer.install("novapad");
+  await tick();
+  shell.calls[0].resolve();
+  await tick();
+  assert.deepEqual(installer.states().novapad, { state: "done" }, "success while detection runs");
+
+  const before = changes();
+  detections[0].resolve();
+  await tick();
+
+  assert.deepEqual(installer.states(), {});
+  assert.ok(changes() > before, "redrawn without the success state");
+});
+
+test("leaves the card to the detected state even when detection after an install fails", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const { shell, installer, detections } = setup();
+  installer.install("novapad");
+  await tick();
+  shell.calls[0].resolve();
+  await tick();
+
+  detections[0].reject(new Error("registry unreadable"));
+  await tick();
+
+  assert.deepEqual(installer.states(), {});
+  assert.equal(logged.mock.callCount(), 1);
+});
+
+test("offers Install again after success once detection no longer finds the app", async () => {
+  const { shell, installer, detections } = setup();
+  installer.install("novapad");
+  await tick();
+  shell.calls[0].resolve();
+  await tick();
+  detections[0].resolve();
+  await tick();
+
+  installer.install("novapad");
+  await tick();
+
+  assert.equal(shell.calls.length, 2);
 });
 
 test("listens for progress only once across installs", async () => {
