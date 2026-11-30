@@ -39,11 +39,12 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     std::process::Command::new(program).arg(url).spawn().map(|_| ())
 }
 
-/// One installed program: (DisplayName, DisplayVersion, InstallLocation), as
-/// Windows lists it under the Uninstall registry keys. The UI matches these
-/// with novasuite's launch ids (src/ui/installed.js). On macOS the same three
-/// fields come from an app's Info.plist (see `mac_app_entry`).
-type Program = (String, String, String);
+/// One installed program: (DisplayName, DisplayVersion, InstallLocation, bundle
+/// id), as Windows lists it under the Uninstall registry keys. Windows has no
+/// bundle id, so it is empty there. The UI matches these with novasuite's
+/// launch ids (src/ui/installed.js). On macOS the four fields come from an
+/// app's Info.plist (see `mac_app_entry`).
+type Program = (String, String, String, String);
 
 /// An Uninstall entry without a display name is not shown as a program by
 /// Windows either (updates, components), so it is skipped.
@@ -53,7 +54,7 @@ fn program_entry(
     location: Option<String>,
 ) -> Option<Program> {
     let name = name.filter(|name| !name.trim().is_empty())?;
-    Some((name, version.unwrap_or_default(), location.unwrap_or_default()))
+    Some((name, version.unwrap_or_default(), location.unwrap_or_default(), String::new()))
 }
 
 /// Per-user installs, machine-wide installs, and 32-bit machine-wide installs.
@@ -104,10 +105,10 @@ fn read_installed_programs() -> Vec<Program> {
 const MAX_INFO_PLIST_BYTES: usize = 1024 * 1024;
 
 /// One installed macOS app as a [`Program`]: (CFBundleName,
-/// CFBundleShortVersionString, path of the .app), read from its Info.plist.
-/// The UI matches programs by product name (src/ui/installed.js), and the Nova
-/// apps' bundle name is that product name (electron-builder and Tauri set it
-/// from productName), so a Mac app is matched the same way as a Windows one.
+/// CFBundleShortVersionString, path of the .app, CFBundleIdentifier), read
+/// from its Info.plist. The UI matches the bundle id with novasuite's macOS
+/// `bundleId`, and the bundle name with its Windows product name, as for a
+/// Windows program (src/ui/installed.js). A missing bundle id is left empty.
 #[cfg(any(target_os = "macos", test))]
 fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Program> {
     let app = app_path.display();
@@ -124,11 +125,12 @@ fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Progra
     };
     let info = info.as_dictionary()?;
     let text = |key: &str| info.get(key).and_then(plist::Value::as_string).map(str::to_owned);
-    program_entry(
+    let (name, version, location, _) = program_entry(
         text("CFBundleName"),
         text("CFBundleShortVersionString"),
         Some(app_path.to_string_lossy().into_owned()),
-    )
+    )?;
+    Some((name, version, location, text("CFBundleIdentifier").unwrap_or_default()))
 }
 
 /// The folders macOS apps are installed in: for all users, and for this user.
