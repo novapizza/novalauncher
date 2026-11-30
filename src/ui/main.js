@@ -73,7 +73,17 @@ document.addEventListener("click", (event) => {
     state.filter = target.dataset.filter;
     return render();
   }
-  if (target.dataset.action === "install") return installer.install(target.dataset.slug);
+  // An update is an install of the latest release over the installed app: the
+  // same engine, checks and card states.
+  if (target.dataset.action === "install" || target.dataset.action === "update") {
+    return installer.install(target.dataset.slug);
+  }
+  if (target.dataset.action === "launch") {
+    invoke("launch_product", { productId: target.dataset.slug }).catch((error) => {
+      console.error("novalauncher: launch_product failed", error);
+      showToast(`Could not launch the app: ${error}`);
+    });
+  }
   if (target.dataset.action === "open-page") {
     invoke("open_product_page", { slug: target.dataset.slug }).catch((error) => {
       console.error("novalauncher: open_product_page failed", error);

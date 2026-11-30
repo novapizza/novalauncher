@@ -1,6 +1,7 @@
 // Renders the Stitch screens (stitch_novasuite_app_launcher/*) as HTML strings.
 // Every value from novasuite goes through esc(): text is shown as text, never
 // as HTML (NOV-002 "Injection safety").
+import { isNewerVersion } from "./version.js";
 
 const PLATFORM_SHORT = { mac: "Mac", windows: "Win", linux: "Linux", web: "Web" };
 const PLATFORM_FILTERS = [
@@ -78,36 +79,50 @@ function installedPill(app) {
   return `<span class="status-pill installed"${title}>${esc(app.version ? `Installed · v${app.version}` : "Installed")}</span>`;
 }
 
+// The catalog has a newer version than the one installed: the pill names the
+// new one, the tooltip the installed one.
+function updatePill(app, latest) {
+  const installedText = `Installed v${app.version}${app.location ? ` in ${app.location}` : ""}`;
+  return `<span class="status-pill update" title="${esc(installedText)}">${esc(`Update · v${latest}`)}</span>`;
+}
+
 const INSTALL_STEPS = { starting: "Starting", downloading: "Downloading", verifying: "Verifying", installing: "Installing" };
 const MAX_ERROR_CHARS = 120;
 
 const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-const installButton = (slug, label) =>
-  `<button class="btn btn-secondary" type="button" data-action="install" data-slug="${esc(slug)}">${label}</button>`;
+// How an install is worded and which button starts it: a first install, or an
+// update of an installed app (the same install engine runs for both).
+const INSTALL = { action: "install", style: "btn-secondary", doing: "Installing", done: "Installed", failed: "Install failed" };
+const UPDATE = { action: "update", style: "btn-update", doing: "Updating", done: "Updated", failed: "Update failed" };
+
+const installButton = (slug, label, verb = INSTALL) =>
+  `<button class="btn ${verb.style}" type="button" data-action="${verb.action}" data-slug="${esc(slug)}">${label}</button>`;
 
 // Install state from install.js: the status line and the button that goes with it.
-function installAction(p, install) {
-  if (install?.state === "done") return `<span class="install-status success" role="status">Installed</span>`;
+function installAction(p, install, verb = INSTALL) {
+  if (install?.state === "done") return `<span class="install-status success" role="status">${verb.done}</span>`;
   if (install?.state === "error") {
-    const full = `Install failed: ${install.message}`;
+    const full = `${verb.failed}: ${install.message}`;
     return (
-      `<span class="install-status error" role="alert" title="${esc(full)}">Install failed: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>` +
-      installButton(p.slug, "Retry")
+      `<span class="install-status error" role="alert" title="${esc(full)}">${verb.failed}: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>` +
+      installButton(p.slug, "Retry", verb)
     );
   }
-  if (install && Object.hasOwn(INSTALL_STEPS, install.state)) {
+  if (isInProgress(install)) {
     const known = Number.isInteger(install.percent);
     const step = INSTALL_STEPS[install.state];
     const label = known ? `${step} ${install.percent}%` : `${step}…`;
     return (
-      `<progress class="install-progress" max="100"${known ? ` value="${install.percent}"` : ""} aria-label="${esc(`Installing ${p.name}`)}"></progress>` +
+      `<progress class="install-progress" max="100"${known ? ` value="${install.percent}"` : ""} aria-label="${esc(`${verb.doing} ${p.name}`)}"></progress>` +
       `<span class="install-status" role="status">${label}</span>` +
-      `<button class="btn btn-ghost" type="button" disabled>Installing…</button>`
+      `<button class="btn btn-ghost" type="button" disabled>${verb.doing}…</button>`
     );
   }
   return installButton(p.slug, "Install");
 }
+
+const isInProgress = (install) => Boolean(install) && Object.hasOwn(INSTALL_STEPS, install.state);
 
 function renderCard(p, versions, installed, installs) {
   const app = Object.hasOwn(installed, p.slug) ? installed[p.slug] : null;
@@ -117,13 +132,24 @@ function renderCard(p, versions, installed, installs) {
     p.launch.status === "missing" && !app
       ? `<span class="no-launch" title="${esc(NO_LAUNCH_DATA)}">No launch data</span>`
       : "";
+  const latest = Object.hasOwn(versions, p.slug) ? versions[p.slug] : null;
+  const outdated = app && isReleased(p) && isNewerVersion(latest, app.version);
+  const install = Object.hasOwn(installs, p.slug) ? installs[p.slug] : null;
   let action = "";
   if (!app) {
     action = isReleased(p)
-      ? installAction(p, Object.hasOwn(installs, p.slug) ? installs[p.slug] : null)
+      ? installAction(p, install)
       : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
+  } else if (install) {
+    // An update runs: the engine's own states show until detection looks again.
+    action = installAction(p, install, UPDATE);
+  } else if (outdated) {
+    action = installButton(p.slug, "Update", UPDATE);
+  } else if (p.launch.status === "known") {
+    action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">Launch</button>`;
   }
-  const statusPill = app ? installedPill(app) : `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
+  let statusPill = `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
+  if (app) statusPill = outdated ? updatePill(app, latest) : installedPill(app);
   return (
     `<article class="app-card${isReleased(p) ? "" : " upcoming"}" data-slug="${esc(p.slug)}">` +
     `<div class="card-top">${renderIcon(p)}<div class="pills">${badge}${statusPill}</div></div>` +
