@@ -78,7 +78,38 @@ function installedPill(app) {
   return `<span class="status-pill installed"${title}>${esc(app.version ? `Installed · v${app.version}` : "Installed")}</span>`;
 }
 
-function renderCard(p, versions, installed) {
+const INSTALL_STEPS = { starting: "Starting", downloading: "Downloading", verifying: "Verifying", installing: "Installing" };
+const MAX_ERROR_CHARS = 120;
+
+const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+const installButton = (slug, label) =>
+  `<button class="btn btn-secondary" type="button" data-action="install" data-slug="${esc(slug)}">${label}</button>`;
+
+// Install state from install.js: the status line and the button that goes with it.
+function installAction(p, install) {
+  if (install?.state === "done") return `<span class="install-status success" role="status">Installed</span>`;
+  if (install?.state === "error") {
+    const full = `Install failed: ${install.message}`;
+    return (
+      `<span class="install-status error" role="alert" title="${esc(full)}">Install failed: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>` +
+      installButton(p.slug, "Retry")
+    );
+  }
+  if (install && Object.hasOwn(INSTALL_STEPS, install.state)) {
+    const known = Number.isInteger(install.percent);
+    const step = INSTALL_STEPS[install.state];
+    const label = known ? `${step} ${install.percent}%` : `${step}…`;
+    return (
+      `<progress class="install-progress" max="100"${known ? ` value="${install.percent}"` : ""} aria-label="${esc(`Installing ${p.name}`)}"></progress>` +
+      `<span class="install-status" role="status">${label}</span>` +
+      `<button class="btn btn-ghost" type="button" disabled>Installing…</button>`
+    );
+  }
+  return installButton(p.slug, "Install");
+}
+
+function renderCard(p, versions, installed, installs) {
   const app = Object.hasOwn(installed, p.slug) ? installed[p.slug] : null;
   const [statusText, statusClass] = status(p, versions);
   const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
@@ -89,7 +120,7 @@ function renderCard(p, versions, installed) {
   let action = "";
   if (!app) {
     action = isReleased(p)
-      ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="Open the download page on novasuite">Install</button>`
+      ? installAction(p, Object.hasOwn(installs, p.slug) ? installs[p.slug] : null)
       : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
   }
   const statusPill = app ? installedPill(app) : `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
@@ -121,7 +152,7 @@ function pill(id, label, active) {
   return `<button class="filter-pill" type="button" data-filter="${esc(id)}" aria-pressed="${active === id}">${esc(label)}</button>`;
 }
 
-function renderApps({ snapshot, state, versions, installed = {} }) {
+function renderApps({ snapshot, state, versions, installed = {}, installs = {} }) {
   const { groups, products } = snapshot;
   const ready = products.filter(isReleased).length;
   const pills = [
@@ -140,7 +171,7 @@ function renderApps({ snapshot, state, versions, installed = {} }) {
         `<div class="section-head"><div><span class="eyebrow">${String(i + 2).padStart(2, "0")} / ${esc(g.title)}</span>` +
         `<h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
         `<span class="count">${plural(cards.length, "app")}</span></div>` +
-        `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed)).join("")}</div></section>`
+        `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed, installs)).join("")}</div></section>`
       );
     })
     .join("");

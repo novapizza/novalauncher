@@ -6,9 +6,11 @@ import { renderView } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
+import { createInstaller, oneAtATime } from "./install.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
+const listen = window.__TAURI__?.event.listen ?? (async () => () => {});
 const main = document.getElementById("main");
 const search = document.getElementById("search");
 const toast = document.getElementById("toast");
@@ -16,6 +18,8 @@ const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "" };
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
+// Nothing is listened to or asked of the shell until Install is pressed.
+const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectSoon() });
 
 function openStorage() {
   try {
@@ -38,6 +42,7 @@ function render() {
     state,
     versions,
     installed,
+    installs: installer.states(),
     themeChoice: readThemeChoice(storage),
   });
   for (const item of document.querySelectorAll(".nav-item")) {
@@ -68,6 +73,7 @@ document.addEventListener("click", (event) => {
     state.filter = target.dataset.filter;
     return render();
   }
+  if (target.dataset.action === "install") return installer.install(target.dataset.slug);
   if (target.dataset.action === "open-page") {
     invoke("open_product_page", { slug: target.dataset.slug }).catch((error) => {
       console.error("novalauncher: open_product_page failed", error);
@@ -121,23 +127,17 @@ async function refreshLater() {
 
 // Installed apps are looked up after first paint (the cached result is in the
 // first frame) and again each time the window comes back, as an app may have
-// been installed or removed meanwhile. Only one lookup runs at a time.
-let detecting = false;
-async function detectLater() {
-  if (detecting) return;
-  detecting = true;
-  try {
-    const programs = await invoke("installed_programs");
-    if (!Array.isArray(programs)) return; // Not running in the shell: keep the cache.
-    const fresh = detectInstalled(catalog.products, programs);
-    if (JSON.stringify(fresh) === JSON.stringify(installed)) return;
-    installed = fresh;
-    saveInstalledCache(storage, installed);
-    render();
-  } finally {
-    detecting = false;
-  }
-}
+// been installed or removed meanwhile. Only one lookup runs at a time; an ask
+// made during a lookup (such as after an install) runs once it ends.
+const detectLater = oneAtATime(async () => {
+  const programs = await invoke("installed_programs");
+  if (!Array.isArray(programs)) return; // Not running in the shell: keep the cache.
+  const fresh = detectInstalled(catalog.products, programs);
+  if (JSON.stringify(fresh) === JSON.stringify(installed)) return;
+  installed = fresh;
+  saveInstalledCache(storage, installed);
+  render();
+});
 
 function detectSoon() {
   detectLater().catch((error) => console.error("novalauncher: installed app detection failed", error));
