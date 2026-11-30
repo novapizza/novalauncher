@@ -124,7 +124,25 @@ function installAction(p, install, verb = INSTALL) {
 
 const isInProgress = (install) => Boolean(install) && Object.hasOwn(INSTALL_STEPS, install.state);
 
-function renderCard(p, versions, installed, installs) {
+// Windows ids not yet confirmed as the AppUserModelID of the app's Start menu
+// shortcut: these are Tauri installs, documented only for electron-builder.
+const WINDOWS_LAUNCH_UNCONFIRMED = new Set(["novaproxy", "novapdf"]);
+
+// launch_product (src-tauri/src/launch) needs this OS's id from novasuite.
+function canLaunch(p, platform) {
+  if (p.launch.status !== "known") return false;
+  if (platform === "windows") return Boolean(p.launch.windows?.appId) && !WINDOWS_LAUNCH_UNCONFIRMED.has(p.slug);
+  if (platform === "mac") return Boolean(p.launch.mac?.bundleId);
+  return false;
+}
+
+// For an installed app the engine's state shows while it runs and until
+// detection looks again ("done"); a failure shows only while it still applies:
+// an update that failed and the app is still out of date.
+const installStateApplies = (install, outdated) =>
+  isInProgress(install) || install.state === "done" || (install.state === "error" && install.update && outdated);
+
+function renderCard(p, versions, installed, installs, platform) {
   const app = Object.hasOwn(installed, p.slug) ? installed[p.slug] : null;
   const [statusText, statusClass] = status(p, versions);
   const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
@@ -140,13 +158,12 @@ function renderCard(p, versions, installed, installs) {
     action = isReleased(p)
       ? installAction(p, install)
       : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
-  } else if (install) {
-    // The engine's own states show until detection looks again, worded by
-    // what the user started: a just-detected first install still says Installed.
+  } else if (install && installStateApplies(install, outdated)) {
+    // Worded by what the user started: a just-detected first install still says Installed.
     action = installAction(p, install, install.update ? UPDATE : INSTALL);
   } else if (outdated) {
     action = installButton(p.slug, "Update", UPDATE);
-  } else if (p.launch.status === "known") {
+  } else if (canLaunch(p, platform)) {
     action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">Launch</button>`;
   }
   let statusPill = `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
@@ -179,7 +196,7 @@ function pill(id, label, active) {
   return `<button class="filter-pill" type="button" data-filter="${esc(id)}" aria-pressed="${active === id}">${esc(label)}</button>`;
 }
 
-function renderApps({ snapshot, state, versions, installed = {}, installs = {} }) {
+function renderApps({ snapshot, state, versions, installed = {}, installs = {}, platform = null }) {
   const { groups, products } = snapshot;
   const ready = products.filter(isReleased).length;
   const pills = [
@@ -198,7 +215,7 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {} }
         `<div class="section-head"><div><span class="eyebrow">${String(i + 2).padStart(2, "0")} / ${esc(g.title)}</span>` +
         `<h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
         `<span class="count">${plural(cards.length, "app")}</span></div>` +
-        `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed, installs)).join("")}</div></section>`
+        `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed, installs, platform)).join("")}</div></section>`
       );
     })
     .join("");

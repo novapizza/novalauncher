@@ -16,6 +16,7 @@ const search = document.getElementById("search");
 const toast = document.getElementById("toast");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "" };
+const platform = platformFromUserAgent(navigator.userAgent); // Launch needs this OS's launch id.
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
 // Nothing is listened to or asked of the shell until Install is pressed.
@@ -43,6 +44,7 @@ function render() {
     versions,
     installed,
     installs: installer.states(),
+    platform,
     themeChoice: readThemeChoice(storage),
   });
   for (const item of document.querySelectorAll(".nav-item")) {
@@ -125,7 +127,6 @@ async function fetchText(url) {
 }
 
 async function refreshLater() {
-  const platform = platformFromUserAgent(navigator.userAgent);
   if (!platform) return;
   const { versions: fresh, failed } = await refreshVersions(catalog.products, { platform, fetchText });
   if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));

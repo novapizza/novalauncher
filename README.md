@@ -346,8 +346,14 @@ version read from the release manifest (NOV-081):
   next lookup of installed apps finds. An app the engine cannot install (see
   "Pinned signers and current gaps") fails the same way, before anything is
   downloaded.
+- **An old failure does not stick.** On an installed app's card, a failed
+  install or update is shown only while it still applies: an update failed
+  and the app is still out of date. Once a lookup finds the app installed and
+  up to date (the installer placed it anyway, or it was updated outside the
+  launcher), the card shows **Launch**; a failed first install of an app now
+  found out of date shows **Update**.
 - **Launch** asks the shell to open the app (`launch_product`, in
-  `src-tauri/src/launch.rs`). The webview only sends the slug; the ids are
+  `src-tauri/src/launch/mod.rs`). The webview only sends the slug; the ids are
   compiled in and kept in step with the novasuite snapshot by a test.
   - Windows: `explorer.exe shell:AppsFolder\<appId>`, with novasuite's
     `launch.windows.appId`, the AppUserModelID the app's installer gives its
@@ -356,18 +362,24 @@ version read from the release manifest (NOV-081):
   - macOS: `open -b <bundleId>`. If no app has that bundle id, `open` fails
     and the launcher shows its message.
   - A failure to start shows a short message at the bottom of the window.
-- **No launch data.** An installed app whose novasuite entry has no launch
-  ids gets no Launch button (Update is still offered when it is out of
-  date). On Windows, a product without a Windows `appId` (NovaFinder and
-  NovaClipboard ship for macOS only; NovaKey's portable exe has none) cannot
-  be launched; the shell refuses with "novasuite has no Windows app id".
-  Today none of them is detected as installed on Windows, so no such card
-  shows Launch.
-- **Not yet run against a real install** on either OS. electron-builder
+- **No launch data.** The card offers Launch only when novasuite has a
+  launch id for this computer's OS (the Windows `appId` or the macOS
+  `bundleId`). An installed app without one gets no Launch button (Update is
+  still offered when it is out of date). On Windows that is NovaFinder and
+  NovaClipboard (macOS only) and NovaKey (its portable exe has no app id);
+  the shell also refuses them with "novasuite has no Windows app id". On
+  Linux, or an OS the launcher does not recognise, no card shows Launch.
+- **Unconfirmed on Windows: NovaProxy and NovaQuire.** electron-builder
   documents `appId` as the AppUserModelID of its NSIS installs (NovaPad,
-  Lumia, NovaGitX, nmtr). Still unchecked: that the Tauri apps (NovaProxy,
-  NovaQuire) give their Start menu shortcut their bundle identifier as
-  AppUserModelID, and that NovaQuire kept `io.novapdf.app` after its rename.
+  Lumia, NovaGitX, nmtr). For the Tauri apps it is not confirmed that their
+  installer gives the Start menu shortcut their bundle identifier
+  (`dev.novaproxy.app`, `io.novapdf.app`) as AppUserModelID, nor that
+  NovaQuire kept `io.novapdf.app` after its rename. Explorer would not report
+  a wrong id back to the launcher, so on Windows these two cards show their
+  Installed or Update state but no Launch button until the ids are confirmed
+  (`WINDOWS_LAUNCH_UNCONFIRMED` in `src/ui/view.js`). On macOS they launch by
+  bundle id like the others.
+- **Not yet run against a real install** on either OS.
 - The lookup of installed apps still runs after first paint: the first
   frame uses the cached lookup and cached versions, and the cards switch
   between Launch and Update when either changes.
