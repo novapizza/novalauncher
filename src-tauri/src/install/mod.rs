@@ -1022,9 +1022,20 @@ fn install_from_dmg(
     fs::create_dir(&mount_root).map_err(folder_error)?;
     // Canonical, as hdiutil reports /private/var/… for the /var/… temp folder.
     let mount_root = fs::canonicalize(&mount_root).map_err(folder_error)?;
-    let mount = system
-        .attach_dmg(dmg, &mount_root)
-        .map_err(|error| InstallError::Install(format!("could not open the disk image: {error}")))?;
+    let mount = match system.attach_dmg(dmg, &mount_root) {
+        Ok(mount) => mount,
+        Err(error) => {
+            // hdiutil may have mounted the image and still failed (for
+            // example, output with no mount point). Anything under
+            // `mount_root` is ours: detach it so the temp folder can go.
+            for entry in fs::read_dir(&mount_root).into_iter().flatten().flatten() {
+                if let Err(detach) = system.detach_dmg(&entry.path()) {
+                    eprintln!("novalauncher: could not detach {}: {detach}", entry.path().display());
+                }
+            }
+            return Err(InstallError::Install(format!("could not open the disk image: {error}")));
+        }
+    };
     let inside = fs::canonicalize(&mount).is_ok_and(|mount| mount.starts_with(&mount_root));
     let result = if inside {
         install_app_from(system, &mount, team_id, bundle_id, report)
