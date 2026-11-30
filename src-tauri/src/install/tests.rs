@@ -653,6 +653,41 @@ fn installs_novakey_on_windows_checking_its_pinned_publisher() {
     assert!(fake.temp_is_empty());
 }
 
+/// NovaPad's pinned publisher is the `publisherName` electron-builder wrote
+/// from `AZURE_PUBLISHER_NAME` into
+/// `notepadandmore/dist/win-unpacked/resources/app-update.yml:7-8` (NOV-079).
+#[test]
+fn installs_novapad_on_windows_checking_its_pinned_publisher() {
+    let host = "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev";
+    let fake = Fake::new(windows_yml("NovaPad-Setup-1.6.18.exe", &sha512_b64(PAYLOAD)));
+    let (result, _) = install_on(&fake, table_product("novapad"), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        fake.calls(),
+        vec![
+            format!("fetch {host}/latest.yml"),
+            format!("download {host}/NovaPad-Setup-1.6.18.exe"),
+            "authenticode NovaPad-Setup-1.6.18.exe CreativeForce inc".to_string(),
+            "run".to_string(),
+        ]
+    );
+    assert!(fake.temp_is_empty());
+}
+
+/// NovaProxy's `_x64-setup.exe` is Tauri's NSIS bundle
+/// (`novaproxy/scripts/write-release-manifest.mjs:45`), so it runs with `/S`.
+/// Its publisher is still unknown, so the test supplies one.
+#[test]
+fn runs_the_novaproxy_exe_as_an_nsis_installer() {
+    let mut product = table_product("novaproxy");
+    product.windows = product.windows.map(|w| WindowsRelease { publisher: Some(PUBLISHER), ..w });
+    let fake = Fake::new(windows_yml("NovaProxy_0.1.0_x64-setup.exe", &sha512_b64(PAYLOAD)));
+    let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(fake.runs.borrow()[0].1, vec![OsString::from("/S")]);
+    assert!(fake.temp_is_empty());
+}
+
 // ---- Run guard and lookup ----
 
 #[test]
