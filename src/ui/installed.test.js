@@ -79,6 +79,12 @@ test("does not take NovaQuire's names for another product", () => {
   assert.deepEqual(detectInstalled([novapad, nmtr], [program("NovaQuire"), program("NovaPDF")]), {});
 });
 
+test("matches a product whose slug is also an object property name only by its own product name", () => {
+  const odd = { slug: "constructor", launch: { status: "known", windows: { appId: "x.app", productName: "Odd" } } };
+
+  assert.deepEqual(detectInstalled([odd], [program("Odd", "1.0.0")]), { constructor: { version: "1.0.0", location: "" } });
+});
+
 // The same path the app takes: the bundled novasuite snapshot, detection, then the card.
 function appsWithPrograms(programs, filter = "all") {
   return renderView("apps", {
