@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import catalog from "./catalog.data.js";
 import { renderView } from "./view.js";
 
 const hue = { tile: "#1E1525", c300: "#F0ABFC", c500: "#D946EF", c700: "#A21CAF", g0: "#FAE8FF", g1: "#E879F9", g2: "#C026D3" };
@@ -365,13 +366,44 @@ test("installed: offers Launch only with a launch id for this computer's OS", ()
   }
 });
 
-// Their Windows AppUserModelID is novasuite's appId only if the Tauri
-// installer sets it so; that is not confirmed yet (see README).
-test("installed Tauri apps: no Launch on Windows until their app id is confirmed, Launch on macOS", () => {
-  for (const slug of ["novaproxy", "novapdf"]) {
-    assert.doesNotMatch(installedCard({ slug, latest: "1.6.18", platform: "windows" }), /<button/, slug);
-    assert.match(installedCard({ slug, latest: "1.7.0", platform: "windows" }), /data-action="update"/, slug);
-    assert.match(installedCard({ slug, latest: "1.6.18", platform: "mac" }), /data-action="launch"/, slug);
+// The bundled novasuite snapshot's own cards, so the slug the card sends
+// (NovaQuire's is still "novapdf") is the one that carries the launch ids.
+function catalogCard(slug, { latest, install, platform }) {
+  const html = renderView("apps", {
+    snapshot: catalog,
+    state: { filter: "all", query: "" },
+    versions: { [slug]: latest },
+    installed: { [slug]: { version: "1.6.18", location: "C:\\Apps\\Nova" } },
+    installs: install ? { [slug]: install } : {},
+    platform,
+    themeChoice: "system",
+  });
+  return card(html, slug);
+}
+
+test("installed NovaProxy and NovaQuire: Launch on Windows and macOS with novasuite's ids, Update when out of date", () => {
+  for (const [slug, name] of [
+    ["novaproxy", "NovaProxy"],
+    ["novapdf", "NovaQuire"],
+  ]) {
+    for (const platform of ["windows", "mac"]) {
+      const upToDate = catalogCard(slug, { latest: "1.6.18", platform });
+      assert.match(upToDate, new RegExp(`<h3>${name}</h3>`), slug);
+      assert.match(upToDate, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</, `${slug} ${platform}`);
+      assert.match(
+        upToDate,
+        new RegExp(`<button class="btn btn-primary" type="button" data-action="launch" data-slug="${slug}">Launch</button>`),
+        `${slug} ${platform}`,
+      );
+      assert.doesNotMatch(upToDate, /data-action="(install|update)"/, `${slug} ${platform}`);
+
+      const outdated = catalogCard(slug, { latest: "1.7.0", platform });
+      assert.match(outdated, /data-action="update"[^>]*>Update</, `${slug} ${platform}`);
+      assert.doesNotMatch(outdated, /data-action="launch"/, `${slug} ${platform}`);
+
+      const updating = catalogCard(slug, { latest: "1.7.0", platform, install: { state: "downloading", percent: 10, update: true } });
+      assert.doesNotMatch(updating, /data-action=/, `${slug} ${platform}`);
+    }
   }
 });
 

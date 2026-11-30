@@ -378,16 +378,17 @@ version read from the release manifest (NOV-081):
   NovaClipboard (macOS only) and NovaKey (its portable exe has no app id);
   the shell also refuses them with "novasuite has no Windows app id". On
   Linux, or an OS the launcher does not recognise, no card shows Launch.
-- **Unconfirmed on Windows: NovaProxy and NovaQuire.** electron-builder
-  documents `appId` as the AppUserModelID of its NSIS installs (NovaPad,
-  Lumia, NovaGitX, nmtr). For the Tauri apps it is not confirmed that their
-  installer gives the Start menu shortcut their bundle identifier
-  (`dev.novaproxy.app`, `io.novapdf.app`) as AppUserModelID, nor that
-  NovaQuire kept `io.novapdf.app` after its rename. Explorer would not report
-  a wrong id back to the launcher, so on Windows these two cards show their
-  Installed or Update state but no Launch button until the ids are confirmed
-  (`WINDOWS_LAUNCH_UNCONFIRMED` in `src/ui/view.js`). On macOS they launch by
-  bundle id like the others.
+- **Unconfirmed on Windows: NovaProxy and NovaQuire.** Their cards show
+  Launch on Windows like the other apps with launch data. The ids they use,
+  `dev.novaproxy.app` and `io.novapdf.app` (NovaQuire's slug is still
+  `novapdf`), come from the novasuite catalog and have not been run against
+  a real install. electron-builder documents `appId` as the AppUserModelID of
+  its NSIS installs (NovaPad, Lumia, NovaGitX, nmtr); these two are Tauri
+  installs, for which that is not documented. If the Start menu shortcut has
+  another id, Explorer shows its own error and the launcher cannot tell. To
+  check on a machine with the app installed, run in PowerShell
+  `Get-StartApps | Where-Object { $_.Name -match 'NovaProxy|NovaQuire|NovaPDF' }`:
+  the `AppID` column must equal those ids.
 - **Not yet run against a real install** on either OS.
 - The lookup of installed apps still runs after first paint: the first
   frame uses the cached lookup and cached versions, and the cards switch
