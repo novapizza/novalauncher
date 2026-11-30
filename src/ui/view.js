@@ -141,8 +141,9 @@ function renderCard(p, versions, installed, installs) {
       ? installAction(p, install)
       : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
   } else if (install) {
-    // An update runs: the engine's own states show until detection looks again.
-    action = installAction(p, install, UPDATE);
+    // The engine's own states show until detection looks again, worded by
+    // what the user started: a just-detected first install still says Installed.
+    action = installAction(p, install, install.update ? UPDATE : INSTALL);
   } else if (outdated) {
     action = installButton(p.slug, "Update", UPDATE);
   } else if (p.launch.status === "known") {

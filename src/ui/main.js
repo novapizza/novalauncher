@@ -76,7 +76,7 @@ document.addEventListener("click", (event) => {
   // An update is an install of the latest release over the installed app: the
   // same engine, checks and card states.
   if (target.dataset.action === "install" || target.dataset.action === "update") {
-    return installer.install(target.dataset.slug);
+    return installer.install(target.dataset.slug, { update: target.dataset.action === "update" });
   }
   if (target.dataset.action === "launch") {
     invoke("launch_product", { productId: target.dataset.slug }).catch((error) => {
