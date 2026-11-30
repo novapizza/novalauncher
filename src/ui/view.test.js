@@ -122,7 +122,7 @@ test("lists the installed apps under the Installed filter", () => {
 });
 
 test("shows an installed app as installed, with its version and no Install button", () => {
-  const html = card(apps({}, { novapad: "1.7.0" }, { novapad: { version: "1.6.18", location: "" } }), "novapad");
+  const html = card(apps({}, { novapad: "1.6.18" }, { novapad: { version: "1.6.18", location: "" } }), "novapad");
 
   assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
   assert.doesNotMatch(html, /Install</);
@@ -242,13 +242,92 @@ test("error: shortens a long message and keeps the whole text in its tooltip", (
   assert.match(html, new RegExp(`class="install-status error"[^>]*title="Install failed: ${message}"`));
 });
 
-test("installed after success: shows the detected install with its version, not the install status", () => {
+// install.js clears "done" once detection has looked again; until then an
+// installed app keeps the success status next to its detected version.
+test("installed after success: shows the detected install with its version, and no button until detection ends", () => {
   const html = installCard({ state: "done" }, { novapad: { version: "1.6.18", location: "C:\\Apps\\NovaPad" } });
 
   assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
   assert.match(html, /title="Installed in C:\\Apps\\NovaPad"/);
-  assert.doesNotMatch(html, /class="install-/);
-  assert.doesNotMatch(html, /<button/);
+  assert.match(html, /class="install-status success"/);
+  assert.doesNotMatch(html, /<button|<progress/);
+});
+
+const LAUNCH_IDS = { status: "known", mac: { bundleId: "com.novapad.app" }, windows: { appId: "com.novapad.app", productName: "NovaPad" } };
+
+// The NovaPad card with launch ids, for an app on this computer.
+function installedCard({ latest, version = "1.6.18", install, launch = LAUNCH_IDS } = {}) {
+  const html = renderView("apps", {
+    snapshot: { groups, products: [entry({ launch })] },
+    state: { filter: "all", query: "" },
+    versions: latest ? { novapad: latest } : {},
+    installed: { novapad: { version, location: "C:\\Apps\\NovaPad" } },
+    installs: install ? { novapad: install } : {},
+    themeChoice: "system",
+  });
+  return card(html, "novapad");
+}
+
+test("installed and up to date: shows its version and a filled Launch button", () => {
+  const html = installedCard({ latest: "1.6.18" });
+
+  assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
+  assert.match(html, /<button class="btn btn-primary" type="button" data-action="launch" data-slug="novapad">Launch<\/button>/);
+  assert.doesNotMatch(html, /data-action="(install|update)"/);
+});
+
+test("installed with a newer catalog version: shows Update with the new version and a filled Update button", () => {
+  const html = installedCard({ latest: "1.7.0" });
+
+  assert.match(html, /class="status-pill update"[^>]*>Update · v1\.7\.0</);
+  assert.match(html, /class="status-pill update" title="Installed v1\.6\.18 in C:\\Apps\\NovaPad"/);
+  assert.match(html, /<button class="btn btn-update" type="button" data-action="update" data-slug="novapad">Update<\/button>/);
+  assert.doesNotMatch(html, /data-action="(install|launch)"/);
+  assert.doesNotMatch(html, /Installed · v/);
+});
+
+test("installed: offers Launch, not Update, while either version is unknown", () => {
+  for (const [latest, version] of [
+    [undefined, "1.6.18"],
+    ["1.7.0", ""],
+  ]) {
+    const html = installedCard({ latest, version });
+
+    assert.match(html, /class="status-pill installed"/, `${latest} vs ${version}`);
+    assert.match(html, /data-action="launch"[^>]*>Launch</, `${latest} vs ${version}`);
+    assert.doesNotMatch(html, /data-action="update"|Update ·/, `${latest} vs ${version}`);
+  }
+});
+
+test("installed without launch data: offers no Launch button, but still offers Update", () => {
+  const missing = { status: "missing" };
+
+  assert.doesNotMatch(installedCard({ latest: "1.6.18", launch: missing }), /<button/);
+  assert.match(installedCard({ latest: "1.7.0", launch: missing }), /data-action="update"[^>]*>Update</);
+});
+
+test("update in progress: shows the install engine's progress and disables the button", () => {
+  const html = installedCard({ latest: "1.7.0", install: { state: "downloading", percent: 42 } });
+
+  assert.match(html, /<progress class="install-progress" max="100" value="42"[^>]*><\/progress>/);
+  assert.match(html, /class="install-status"[^>]*>Downloading 42%</);
+  assert.match(html, /<button class="btn btn-ghost" type="button" disabled>Updating…<\/button>/);
+  assert.doesNotMatch(html, /data-action=/);
+});
+
+test("update failed: shows the message as text and offers Retry", () => {
+  const html = installedCard({ latest: "1.7.0", install: { state: "error", message: "signature check failed: <b>x</b>" } });
+
+  assert.match(html, /class="install-status error" role="alert" title="Update failed: signature check failed: &lt;b&gt;x&lt;\/b&gt;">Update failed: signature check failed: &lt;b&gt;x&lt;\/b&gt;</);
+  assert.match(html, /<button class="btn btn-update" type="button" data-action="update" data-slug="novapad">Retry<\/button>/);
+  assert.doesNotMatch(html, /<progress|data-action="launch"|<b>/);
+});
+
+test("update succeeded: says so and offers no button until detection has looked again", () => {
+  const html = installedCard({ latest: "1.7.0", install: { state: "done" } });
+
+  assert.match(html, /class="install-status success" role="status">Updated</);
+  assert.doesNotMatch(html, /<button|<progress/);
 });
 
 test("shows the cached latest version on the status pill", () => {
