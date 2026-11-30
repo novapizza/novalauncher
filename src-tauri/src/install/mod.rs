@@ -281,10 +281,21 @@ const fn win(
     Some(WindowsRelease { manifest_url, format, exe_installer, publisher, portable })
 }
 
-const fn mac(manifest_url: &'static str, format: ManifestFormat, bundle_id: &'static str) -> Option<MacRelease> {
-    // No product publishes its Team ID: see the gaps below.
-    Some(MacRelease { manifest_url, format, bundle_id, team_id: None })
+const fn mac(
+    manifest_url: &'static str,
+    format: ManifestFormat,
+    bundle_id: &'static str,
+    team_id: Option<&'static str>,
+) -> Option<MacRelease> {
+    Some(MacRelease { manifest_url, format, bundle_id, team_id })
 }
+
+/// Common name of the Azure Trusted Signing certificate that signs the
+/// Electron and Tauri apps on Windows (see [`PRODUCTS`]).
+const AZURE_SIGNER: &str = "CreativeForce inc";
+/// Apple Developer Team ID the macOS apps are signed and notarized with:
+/// the `APPLE_TEAM_ID` CI secret, supplied by the owner (NOV-082).
+const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
 
 /// What the engine may install, compiled in so the webview can only name a
 /// slug (NOV-066 option A).
@@ -314,10 +325,24 @@ const fn mac(manifest_url: &'static str, format: ManifestFormat, bundle_id: &'st
 ///   updater checks new releases against the same name. The common name is
 ///   Lumia's signer. The `NovaPad.exe` next to that file is unsigned, so no
 ///   NovaPad signature has been seen.
+/// - nmtr, NovaProxy and NovaQuire publishers (NOV-082): the owner gave the
+///   `AZURE_PUBLISHER_NAME` secret as `CN=CreativeForce Inc`. The check
+///   compares the certificate's simple display name exactly, so the pin is
+///   the common name without `CN=`, in the case the certificate has
+///   (`CreativeForce inc` on Lumia's signed build; NovaPad's recorded
+///   secret agrees). nmtr signs through electron-builder `azureSignOptions`
+///   (nmtr `electron-builder.cjs:82`), as Lumia and NovaPad do; NovaProxy
+///   (novaproxy `.github/workflows/release.yml:107-138`) and NovaQuire
+///   (novapdf `.github/workflows/release.yml:156-198`) sign with the same
+///   Azure account and certificate profile secrets.
+/// - Team IDs (NOV-082): every macOS release workflow signs and notarizes
+///   with the `APPLE_TEAM_ID` secret, whose value the owner supplied.
 ///
-/// Gaps, left `None` on purpose (no source shows them; the build configs
-/// read them from CI secrets): the Windows publisher of NovaGitX, nmtr,
-/// NovaProxy and NovaQuire, and every macOS Team ID. For those,
+/// Gaps, left `None` on purpose: NovaGitX on Windows (its `win` build signs
+/// with `CSC_LINK`, the Apple Developer ID `.p12` its macOS job imports,
+/// not the Azure certificate: novagitx `electron-builder.cjs:90`,
+/// `.github/workflows/release.yml:112`), and the Team ID of the appcast
+/// products, which the appcast gap blocks anyway. For those,
 /// `install_product` stops with a "missing data" error before any download.
 pub const PRODUCTS: &[Product] = &[
     Product {
@@ -327,13 +352,14 @@ pub const PRODUCTS: &[Product] = &[
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
             // notepadandmore dist/win-unpacked/resources/app-update.yml:7-8
-            Some("CreativeForce inc"),
+            Some(AZURE_SIGNER),
             None,
         ),
         mac: mac(
             "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest-mac.yml",
             ManifestFormat::Yaml,
             "com.novapad.app",
+            Some(APPLE_TEAM_ID),
         ),
     },
     Product {
@@ -342,10 +368,15 @@ pub const PRODUCTS: &[Product] = &[
             "https://release.lumia.asia/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            Some("CreativeForce inc"),
+            Some(AZURE_SIGNER),
             None,
         ),
-        mac: mac("https://release.lumia.asia/latest-mac.yml", ManifestFormat::Yaml, "com.lumia.app"),
+        mac: mac(
+            "https://release.lumia.asia/latest-mac.yml",
+            ManifestFormat::Yaml,
+            "com.lumia.app",
+            Some(APPLE_TEAM_ID),
+        ),
     },
     Product {
         slug: "novafinder",
@@ -354,6 +385,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-de252b6499d04b519a15bbeb1b89f4ec.r2.dev/latest-mac.yml",
             ManifestFormat::Yaml,
             "com.novafinder.app",
+            Some(APPLE_TEAM_ID),
         ),
     },
     Product {
@@ -362,6 +394,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-1841f7e00ed14c2da91ef9b585ba06e8.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
+            // Signed with CSC_LINK, not the Azure certificate: see the gaps above.
             None,
             None,
         ),
@@ -369,6 +402,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-1841f7e00ed14c2da91ef9b585ba06e8.r2.dev/latest-mac.yml",
             ManifestFormat::Yaml,
             "com.novagitx.app",
+            Some(APPLE_TEAM_ID),
         ),
     },
     Product {
@@ -378,6 +412,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-4ab8b2cc0203430fbd129ff8f2b54b00.r2.dev/appcast.xml",
             ManifestFormat::Appcast,
             "io.haunc.NovaClipboard",
+            None,
         ),
     },
     Product {
@@ -396,6 +431,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-7caaa511a0944e589f8c9a3382975fbd.r2.dev/latest/appcast.xml",
             ManifestFormat::Appcast,
             "com.novakey.inputmethod",
+            None,
         ),
     },
     Product {
@@ -404,13 +440,14 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-153a98778378495eb01f90435c7b392a.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            None,
+            Some(AZURE_SIGNER),
             None,
         ),
         mac: mac(
             "https://pub-153a98778378495eb01f90435c7b392a.r2.dev/latest-mac.yml",
             ManifestFormat::Yaml,
             "com.nmtr.app",
+            Some(APPLE_TEAM_ID),
         ),
     },
     Product {
@@ -420,13 +457,14 @@ pub const PRODUCTS: &[Product] = &[
             ManifestFormat::Yaml,
             // novaproxy scripts/write-release-manifest.mjs:45
             Some(ExeInstaller::Nsis),
-            None,
+            Some(AZURE_SIGNER),
             None,
         ),
         mac: mac(
             "https://pub-4aa88a825303408b9dd0b955b27b5fc1.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             "dev.novaproxy.app",
+            Some(APPLE_TEAM_ID),
         ),
     },
     Product {
@@ -435,13 +473,14 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-f471741c70ed433f917ba138adae64f5.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            None,
+            Some(AZURE_SIGNER),
             None,
         ),
         mac: mac(
             "https://pub-f471741c70ed433f917ba138adae64f5.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             "io.novapdf.app",
+            Some(APPLE_TEAM_ID),
         ),
     },
 ];
