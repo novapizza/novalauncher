@@ -675,17 +675,75 @@ fn installs_novapad_on_windows_checking_its_pinned_publisher() {
 }
 
 /// NovaProxy's `_x64-setup.exe` is Tauri's NSIS bundle
-/// (`novaproxy/scripts/write-release-manifest.mjs:45`), so it runs with `/S`.
-/// Its publisher is still unknown, so the test supplies one.
+/// (`novaproxy/scripts/write-release-manifest.mjs:45`), so it runs with `/S`,
+/// after the check against its pinned publisher.
 #[test]
 fn runs_the_novaproxy_exe_as_an_nsis_installer() {
-    let mut product = table_product("novaproxy");
-    product.windows = product.windows.map(|w| WindowsRelease { publisher: Some(PUBLISHER), ..w });
     let fake = Fake::new(windows_yml("NovaProxy_0.1.0_x64-setup.exe", &sha512_b64(PAYLOAD)));
-    let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
+    let (result, _) = install_on(&fake, table_product("novaproxy"), Os::Windows, Arch::X64);
     assert_eq!(result, Ok(()));
+    assert!(fake.calls().contains(&format!("authenticode NovaProxy_0.1.0_x64-setup.exe {AZURE_SIGNER}")));
     assert_eq!(fake.runs.borrow()[0].1, vec![OsString::from("/S")]);
     assert!(fake.temp_is_empty());
+}
+
+/// The common name of the Azure Trusted Signing certificate, in the case
+/// the certificate itself has (`lumia/release/Lumia Setup 1.1.4.exe`). The
+/// CI secret `AZURE_PUBLISHER_NAME` holds it as a subject, `CN=…`; the
+/// signature check compares the simple display name, without `CN=` (NOV-082).
+const AZURE_SIGNER: &str = "CreativeForce inc";
+/// The CI secret `APPLE_TEAM_ID` every macOS release workflow signs and
+/// notarizes with (NOV-082).
+const APPLE_TEAM: &str = "Y5K3N5Y6PY";
+
+fn table_entry(slug: &str) -> &'static Product {
+    PRODUCTS.iter().find(|product| product.slug == slug).unwrap_or_else(|| panic!("{slug} is not in PRODUCTS"))
+}
+
+/// nmtr builds with electron-builder's `azureSignOptions`, like Lumia and
+/// NovaPad; NovaProxy and NovaQuire sign through the same Azure Trusted
+/// Signing account and certificate profile secrets (NOV-082).
+#[test]
+fn plans_a_windows_install_checking_the_azure_signer_for_nmtr_novaproxy_and_novaquire() {
+    let mut failures = Vec::new();
+    for slug in ["nmtr", "novaproxy", "novapdf"] {
+        let product = table_entry(slug);
+        match plan(product, Os::Windows) {
+            Ok((manifest_url, format, Target::Windows { publisher, .. })) => {
+                if publisher != AZURE_SIGNER {
+                    failures.push(format!("{slug}: publisher {publisher:?}"));
+                }
+                if manifest_url != product.windows.unwrap().manifest_url || format != ManifestFormat::Yaml {
+                    failures.push(format!("{slug}: manifest {manifest_url} {format:?}"));
+                }
+            }
+            Ok(_) => failures.push(format!("{slug}: planned a macOS install")),
+            Err(error) => failures.push(format!("{slug}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn plans_a_macos_install_checking_the_team_id_for_each_app_signed_with_it() {
+    let mut failures = Vec::new();
+    for slug in ["novapad", "lumia", "novafinder", "novagitx", "nmtr", "novaproxy", "novapdf"] {
+        let product = table_entry(slug);
+        let release = product.mac.unwrap();
+        match plan(product, Os::Mac) {
+            Ok((manifest_url, format, Target::Mac { team_id, bundle_id })) => {
+                if team_id != APPLE_TEAM || bundle_id != release.bundle_id {
+                    failures.push(format!("{slug}: team {team_id:?}, bundle {bundle_id}"));
+                }
+                if manifest_url != release.manifest_url || format != ManifestFormat::Yaml {
+                    failures.push(format!("{slug}: manifest {manifest_url} {format:?}"));
+                }
+            }
+            Ok(_) => failures.push(format!("{slug}: planned a Windows install")),
+            Err(error) => failures.push(format!("{slug}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 // ---- Run guard and lookup ----
