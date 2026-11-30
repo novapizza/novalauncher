@@ -7,6 +7,12 @@ import { isSafeVersion } from "./version.js";
 const CACHE_KEY = "novalauncher.installed.v1";
 const SAFE_SLUG = /^[a-z0-9-]{1,40}$/;
 
+// Windows product names an app has shipped under, by slug, for a rename the
+// novasuite snapshot does not follow. NovaPDF ships as NovaQuire since novapdf
+// 0.2.2 (novapizza/novapdf#21); its installer lists the app under its product
+// name, and updating removes the entry under the other name.
+const WINDOWS_PRODUCT_NAMES = { novapdf: ["NovaPDF", "NovaQuire"] };
+
 const isText = (value) => typeof value === "string";
 const cleanVersion = (version) => (isSafeVersion(version) ? version : "");
 
@@ -28,7 +34,9 @@ export function detectInstalled(products, programs) {
   for (const p of products) {
     const productName = p.launch.windows?.productName;
     if (!productName) continue;
-    const match = entries.find(([name]) => isProgramOf(name, productName));
+    const renamed = Object.hasOwn(WINDOWS_PRODUCT_NAMES, p.slug) ? WINDOWS_PRODUCT_NAMES[p.slug] : [];
+    const names = [productName, ...renamed];
+    const match = entries.find(([name]) => names.some((known) => isProgramOf(name, known)));
     if (match) installed[p.slug] = { version: cleanVersion(match[1]), location: match[2] };
   }
   return installed;

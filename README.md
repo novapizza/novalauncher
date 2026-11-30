@@ -199,6 +199,12 @@ or followed by a version (`NovaPad` or `NovaPad 1.6.18`). Its card then shows
 in the pill's tooltip), has no Install button, and is listed under the
 **Installed** filter.
 
+Renamed apps: NovaQuire (slug `novapdf`) shipped as NovaPDF until novapdf
+0.2.2, and its installer lists it under its current product name. novasuite
+still gives `NovaPDF` as its Windows product name, so the launcher also
+accepts both `NovaPDF` and `NovaQuire` for that app (`WINDOWS_PRODUCT_NAMES`
+in `src/ui/installed.js`).
+
 The lookup never delays the first frame: the result of the last lookup is
 cached in `localStorage` and painted first; the registry is read after first
 paint, on a background thread, and again each time the window gets focus or
