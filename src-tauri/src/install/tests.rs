@@ -604,15 +604,17 @@ fn refuses_a_second_install_of_the_same_product_while_one_runs() {
     assert!(begin("guard-test").is_ok());
 }
 
+/// The refused call only rejects: an error event would land in the event
+/// stream of the install that is still running for the same product.
 #[test]
-fn reports_an_error_for_a_running_install_without_fetching() {
+fn refuses_a_second_install_without_touching_the_running_ones_events() {
     let fake = nsis_fake();
     let mut product = nsis_product();
     product.slug = "guard-run-test";
     let _running = begin("guard-run-test").unwrap();
     let (result, events) = install_on(&fake, product, Os::Windows, Arch::X64);
     assert!(matches!(result, Err(InstallError::Busy(_))), "{result:?}");
-    assert!(matches!(events.last(), Some(Progress::Error(_))), "{events:?}");
+    assert!(events.is_empty(), "{events:?}");
     assert!(fake.calls().is_empty());
 }
 
