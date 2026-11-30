@@ -68,6 +68,15 @@ fn novakey_json(sha256: &str) -> String {
     )
 }
 
+/// Tests run in parallel and the busy guard is process-wide, so every fixture
+/// product gets its own slug.
+fn unique_slug() -> &'static str {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    Box::leak(format!("test-product-{n}").into_boxed_str())
+}
+
 fn windows_product(
     format: ManifestFormat,
     exe_installer: Option<ExeInstaller>,
@@ -76,7 +85,7 @@ fn windows_product(
 ) -> Product {
     let manifest_url = if format == ManifestFormat::Json { JSON_MANIFEST } else { WIN_MANIFEST };
     Product {
-        slug: "novapad",
+        slug: unique_slug(),
         windows: Some(WindowsRelease { manifest_url, format, exe_installer, publisher, portable }),
         mac: None,
     }
@@ -97,7 +106,7 @@ fn portable_product() -> Product {
 
 fn mac_product(team_id: Option<&'static str>) -> Product {
     Product {
-        slug: "novapad",
+        slug: unique_slug(),
         windows: None,
         mac: Some(MacRelease {
             manifest_url: MAC_MANIFEST,
