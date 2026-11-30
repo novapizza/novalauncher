@@ -205,10 +205,10 @@ paint, on a background thread, and again each time the window gets focus or
 becomes visible. The cards are redrawn only when the result changes. macOS
 and Linux detection is not built yet; there no app shows as installed.
 
-Known gap: NovaKey, NovaProxy and NovaPDF ship for Windows, but novasuite
-only has their macOS bundle id (it leaves out a platform whose id is not
-known). The launcher has no Windows product name to match, so on Windows
-these apps never show as installed and keep their Install button, even when
-installed. Matching on the display name instead would be a guess, so it is not
-done. They show as installed once novasuite adds their `launch.windows` ids
-and `npm run sync` is run.
+Known gap: NovaKey ships for Windows, but novasuite only has its macOS
+bundle id (it leaves out a platform whose id is not known). The launcher has
+no Windows product name to match, so on Windows NovaKey never shows as
+installed and keeps its Install button, even when installed. Matching on the
+display name instead would be a guess, so it is not done. It shows as
+installed once novasuite adds its `launch.windows` ids and `npm run sync` is
+run.

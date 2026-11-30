@@ -341,6 +341,10 @@ export default {
         "status": "known",
         "mac": {
           "bundleId": "dev.novaproxy.app"
+        },
+        "windows": {
+          "appId": "dev.novaproxy.app",
+          "productName": "NovaProxy"
         }
       },
       "version": {
@@ -371,7 +375,7 @@ export default {
     },
     {
       "slug": "novapdf",
-      "name": "NovaPDF",
+      "name": "NovaQuire",
       "group": "everyday",
       "badge": null,
       "blurb": "PDF, native.",
@@ -384,6 +388,10 @@ export default {
         "status": "known",
         "mac": {
           "bundleId": "io.novapdf.app"
+        },
+        "windows": {
+          "appId": "io.novapdf.app",
+          "productName": "NovaPDF"
         }
       },
       "version": {
