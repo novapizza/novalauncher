@@ -27,8 +27,12 @@
 //! Payload: `{ productId, state, percent?, message? }`, `state` being one of
 //! - `"downloading"` with `percent`: an integer 0–100, or `null` when the
 //!   server sends no size. Sent each time the whole percent changes.
-//! - `"verifying"`: hash, then signature checks.
-//! - `"installing"`: the silent installer, the unzip or the copy runs.
+//! - `"verifying"`: the hash check; on Windows also the Authenticode check
+//!   (of the installer, or of the exe inside a zip).
+//! - `"installing"`: the silent installer, the unzip or the copy runs. On
+//!   macOS the code-signature check (codesign, Team ID, bundle id, spctl)
+//!   runs in this state, on the staged copy of the app, so that what is
+//!   checked is what lands; a failed check there ends in `"error"`.
 //! - `"done"`: installed.
 //! - `"error"` with `message`: text that can be shown to the user.
 //!
