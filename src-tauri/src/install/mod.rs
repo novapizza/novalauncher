@@ -275,10 +275,10 @@ const fn win(
     manifest_url: &'static str,
     format: ManifestFormat,
     exe_installer: Option<ExeInstaller>,
+    publisher: Option<&'static str>,
     portable: Option<Portable>,
 ) -> Option<WindowsRelease> {
-    // No product publishes its Authenticode signer: see the gaps below.
-    Some(WindowsRelease { manifest_url, format, exe_installer, publisher: None, portable })
+    Some(WindowsRelease { manifest_url, format, exe_installer, publisher, portable })
 }
 
 const fn mac(manifest_url: &'static str, format: ManifestFormat, bundle_id: &'static str) -> Option<MacRelease> {
@@ -300,10 +300,16 @@ const fn mac(manifest_url: &'static str, format: ManifestFormat, bundle_id: &'st
 /// - NovaKey's portable folder and exe: novasuite `launch.windows`
 ///   (`productName` NovaKey, `exe` NovaKey.exe).
 ///
-/// Gaps, left `None` on purpose (no source publishes them): every Windows
-/// Authenticode publisher and every macOS Team ID. Until they are added
-/// here, `install_product` stops with a "missing data" error before any
-/// download.
+/// - Authenticode publishers (NOV-076): the leaf certificate's common name
+///   on a signed build found on the development machine. Lumia:
+///   `lumia/release/Lumia Setup 1.1.4.exe` (and its `win-unpacked`
+///   Lumia.exe). NovaKey: `novakey/build/NovaKey.exe`, the file its release
+///   workflow signs and zips. The two use different certificates.
+///
+/// Gaps, left `None` on purpose (no source shows them; the build configs
+/// read them from CI secrets): the Windows publisher of NovaPad, NovaGitX,
+/// nmtr, NovaProxy and NovaQuire, and every macOS Team ID. For those,
+/// `install_product` stops with a "missing data" error before any download.
 pub const PRODUCTS: &[Product] = &[
     Product {
         slug: "novapad",
@@ -311,6 +317,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-d2278ebfc6e74887b1c58c069c7119e7.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
+            None,
             None,
         ),
         mac: mac(
@@ -321,7 +328,13 @@ pub const PRODUCTS: &[Product] = &[
     },
     Product {
         slug: "lumia",
-        windows: win("https://release.lumia.asia/latest.yml", ManifestFormat::Yaml, Some(ExeInstaller::Nsis), None),
+        windows: win(
+            "https://release.lumia.asia/latest.yml",
+            ManifestFormat::Yaml,
+            Some(ExeInstaller::Nsis),
+            Some("CreativeForce inc"),
+            None,
+        ),
         mac: mac("https://release.lumia.asia/latest-mac.yml", ManifestFormat::Yaml, "com.lumia.app"),
     },
     Product {
@@ -339,6 +352,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-1841f7e00ed14c2da91ef9b585ba06e8.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
+            None,
             None,
         ),
         mac: mac(
@@ -362,6 +376,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-7caaa511a0944e589f8c9a3382975fbd.r2.dev/latest/latest.json",
             ManifestFormat::Json,
             None,
+            Some("Creativeforce.io, Inc."),
             Some(Portable { folder: "NovaKey", exe: "NovaKey.exe" }),
         ),
         // An input method: it belongs in ~/Library/Input Methods, not
@@ -380,6 +395,7 @@ pub const PRODUCTS: &[Product] = &[
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
             None,
+            None,
         ),
         mac: mac(
             "https://pub-153a98778378495eb01f90435c7b392a.r2.dev/latest-mac.yml",
@@ -389,7 +405,13 @@ pub const PRODUCTS: &[Product] = &[
     },
     Product {
         slug: "novaproxy",
-        windows: win("https://pub-4aa88a825303408b9dd0b955b27b5fc1.r2.dev/latest.yml", ManifestFormat::Yaml, None, None),
+        windows: win(
+            "https://pub-4aa88a825303408b9dd0b955b27b5fc1.r2.dev/latest.yml",
+            ManifestFormat::Yaml,
+            None,
+            None,
+            None,
+        ),
         mac: mac(
             "https://pub-4aa88a825303408b9dd0b955b27b5fc1.r2.dev/latest.yml",
             ManifestFormat::Yaml,
@@ -402,6 +424,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-f471741c70ed433f917ba138adae64f5.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
+            None,
             None,
         ),
         mac: mac(

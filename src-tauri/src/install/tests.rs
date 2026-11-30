@@ -608,6 +608,51 @@ fn a_product_without_its_publisher_or_team_id_fails_before_any_download() {
     }
 }
 
+/// A copy of a real `PRODUCTS` entry under a fresh slug, so the busy guard
+/// cannot clash with the table loop above, which runs in parallel.
+fn table_product(slug: &str) -> Product {
+    let mut product = *PRODUCTS.iter().find(|product| product.slug == slug).unwrap();
+    product.slug = unique_slug();
+    product
+}
+
+/// Lumia's pinned publisher is the leaf certificate CN of the signed build
+/// `lumia/release/Lumia Setup 1.1.4.exe` (NOV-076).
+#[test]
+fn installs_lumia_on_windows_checking_its_pinned_publisher() {
+    let fake = Fake::new(windows_yml("Lumia-Setup-1.1.4.exe", &sha512_b64(PAYLOAD)));
+    let (result, _) = install_on(&fake, table_product("lumia"), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        fake.calls(),
+        vec![
+            "fetch https://release.lumia.asia/latest.yml",
+            "download https://release.lumia.asia/Lumia-Setup-1.1.4.exe",
+            "authenticode Lumia-Setup-1.1.4.exe CreativeForce inc",
+            "run",
+        ]
+    );
+    assert!(fake.temp_is_empty());
+}
+
+/// NovaKey's pinned publisher is the leaf certificate CN of the signed
+/// `novakey/build/NovaKey.exe`, the file its release workflow zips (NOV-076).
+#[test]
+fn installs_novakey_on_windows_checking_its_pinned_publisher() {
+    let host = "https://pub-7caaa511a0944e589f8c9a3382975fbd.r2.dev";
+    let mut fake = Fake::new(format!(
+        r#"{{"version":"0.3.7","windows":{{"url":"{host}/v0.3.7/NovaKey-windows.zip","sha256":"{}"}}}}"#,
+        sha256_hex(PAYLOAD)
+    ));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"exe".to_vec())];
+    let (result, _) = install_on(&fake, table_product("novakey"), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(fake.calls()[0], format!("fetch {host}/latest/latest.json"));
+    assert!(fake.calls().contains(&"authenticode NovaKey.exe Creativeforce.io, Inc.".to_string()), "{:?}", fake.calls());
+    assert_eq!(fs::read(fake.programs().join("NovaKey").join("NovaKey.exe")).unwrap(), b"exe");
+    assert!(fake.temp_is_empty());
+}
+
 // ---- Run guard and lookup ----
 
 #[test]
