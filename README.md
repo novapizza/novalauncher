@@ -213,7 +213,9 @@ is in `src-tauri/src/install/` (NOV-071).
   moving bar; then verifying, then installing) and the button is disabled,
   so the same app cannot be installed twice at once. On success, the
   launcher looks for installed apps again, and the card shows **Installed**
-  with its version and no Install button.
+  with its version and no Install button. From then on the card follows
+  what that lookup finds: an app it cannot find gets its Install button
+  back.
 - **On failure.** Nothing is installed: a download that fails a check is
   deleted, and the temp folder is removed in every case. The card shows
   **Install failed** with a short message (the full text is in its tooltip)

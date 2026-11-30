@@ -19,7 +19,7 @@ const state = { view: "apps", filter: "all", query: "" };
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
 // Nothing is listened to or asked of the shell until Install is pressed.
-const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectSoon() });
+const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
 
 function openStorage() {
   try {

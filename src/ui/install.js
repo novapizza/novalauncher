@@ -14,7 +14,8 @@ function errorMessage(error) {
 }
 
 // invoke/listen: window.__TAURI__ core.invoke and event.listen.
-// onChange: the states changed, redraw. onInstalled(slug): look for installed apps again.
+// onChange: the states changed, redraw. onInstalled(slug): look for installed
+// apps again; may return a promise that settles when that lookup is done.
 export function createInstaller({ invoke, listen, onChange, onInstalled }) {
   const states = {};
   const running = new Set();
@@ -50,7 +51,16 @@ export function createInstaller({ invoke, listen, onChange, onInstalled }) {
     }
     running.delete(slug);
     set(slug, { state: "done" });
-    onInstalled(slug);
+    // Success shows only until detection has looked again; from then on the
+    // card follows what detection finds, so a missing app offers Install.
+    try {
+      await onInstalled(slug);
+    } catch (error) {
+      console.error("novalauncher: installed app detection after an install failed", error);
+    }
+    if (states[slug]?.state !== "done") return; // A new install started meanwhile.
+    delete states[slug];
+    onChange();
   }
 
   return {
