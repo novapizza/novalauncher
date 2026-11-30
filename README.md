@@ -81,6 +81,15 @@ The artifact is a plain executable: no installer or `.app` bundle
 - Artifact: `src-tauri/target/release/novalauncher`. The script prints
   `Built the macOS app: <full path>`.
 
+## App icon
+
+The app icon and the sidebar brand mark are novasuite's icon
+(`public/favicon.svg` in novasuite, copied to `src/ui/novasuite-icon.svg`;
+a test checks the copy still matches). The desktop icons in `src-tauri/icons`
+(`32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.ico`, `icon.icns`) were
+generated from it with `cargo tauri icon` (tauri-cli 2.12.6); only that
+desktop set is kept and listed in `bundle.icon`.
+
 ## Measuring startup time
 
 ```sh
