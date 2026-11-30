@@ -1,7 +1,9 @@
 // Finds which Nova products are installed. The shell lists installed programs
-// (on Windows, the Uninstall registry entries) after first paint; they are
-// matched here with novasuite's launch ids. The result is cached so the next
-// start shows the installed state in its first frame, then checked again.
+// (on Windows, the Uninstall registry entries; on macOS, the .app bundles in
+// /Applications and ~/Applications) after first paint; they are matched here
+// with novasuite's launch ids: the Windows product name, or the macOS bundle
+// id. The result is cached so the next start shows the installed state in its
+// first frame, then checked again.
 import { isSafeVersion } from "./version.js";
 
 const CACHE_KEY = "novalauncher.installed.v1";
@@ -25,18 +27,22 @@ function isProgramOf(displayName, productName) {
   return displayName.startsWith(prefix) && /^[0-9]/.test(rest) && isSafeVersion(rest);
 }
 
-// programs: [DisplayName, DisplayVersion, InstallLocation] entries from the shell.
+// programs: [DisplayName, DisplayVersion, InstallLocation, bundle id] entries
+// from the shell. On macOS they are [CFBundleName, CFBundleShortVersionString,
+// path of the .app, CFBundleIdentifier]; Windows has no bundle id ("").
 export function detectInstalled(products, programs) {
   const entries = (Array.isArray(programs) ? programs : []).filter(
-    (entry) => Array.isArray(entry) && entry.length === 3 && entry.every(isText),
+    (entry) => Array.isArray(entry) && entry.length === 4 && entry.every(isText),
   );
   const installed = {};
   for (const p of products) {
     const productName = p.launch.windows?.productName;
-    if (!productName) continue;
+    const bundleId = p.launch.mac?.bundleId;
     const renamed = Object.hasOwn(WINDOWS_PRODUCT_NAMES, p.slug) ? WINDOWS_PRODUCT_NAMES[p.slug] : [];
-    const names = [productName, ...renamed];
-    const match = entries.find(([name]) => names.some((known) => isProgramOf(name, known)));
+    const names = productName ? [productName, ...renamed] : [];
+    const match = entries.find(
+      ([name, , , id]) => (bundleId && id === bundleId) || names.some((known) => isProgramOf(name, known)),
+    );
     if (match) installed[p.slug] = { version: cleanVersion(match[1]), location: match[2] };
   }
   return installed;

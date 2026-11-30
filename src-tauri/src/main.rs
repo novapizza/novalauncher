@@ -39,11 +39,12 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     std::process::Command::new(program).arg(url).spawn().map(|_| ())
 }
 
-/// One installed program: (DisplayName, DisplayVersion, InstallLocation), as
-/// Windows lists it under the Uninstall registry keys. The UI matches these
-/// with novasuite's launch ids (src/ui/installed.js). On macOS the same three
-/// fields come from an app's Info.plist (see `mac_app_entry`).
-type Program = (String, String, String);
+/// One installed program: (DisplayName, DisplayVersion, InstallLocation, bundle
+/// id), as Windows lists it under the Uninstall registry keys. Windows has no
+/// bundle id, so it is empty there. The UI matches these with novasuite's
+/// launch ids (src/ui/installed.js). On macOS the four fields come from an
+/// app's Info.plist (see `mac_app_entry`).
+type Program = (String, String, String, String);
 
 /// An Uninstall entry without a display name is not shown as a program by
 /// Windows either (updates, components), so it is skipped.
@@ -53,7 +54,7 @@ fn program_entry(
     location: Option<String>,
 ) -> Option<Program> {
     let name = name.filter(|name| !name.trim().is_empty())?;
-    Some((name, version.unwrap_or_default(), location.unwrap_or_default()))
+    Some((name, version.unwrap_or_default(), location.unwrap_or_default(), String::new()))
 }
 
 /// Per-user installs, machine-wide installs, and 32-bit machine-wide installs.
@@ -104,10 +105,10 @@ fn read_installed_programs() -> Vec<Program> {
 const MAX_INFO_PLIST_BYTES: usize = 1024 * 1024;
 
 /// One installed macOS app as a [`Program`]: (CFBundleName,
-/// CFBundleShortVersionString, path of the .app), read from its Info.plist.
-/// The UI matches programs by product name (src/ui/installed.js), and the Nova
-/// apps' bundle name is that product name (electron-builder and Tauri set it
-/// from productName), so a Mac app is matched the same way as a Windows one.
+/// CFBundleShortVersionString, path of the .app, CFBundleIdentifier), read
+/// from its Info.plist. The UI matches the bundle id with novasuite's macOS
+/// `bundleId`, and the bundle name with its Windows product name, as for a
+/// Windows program (src/ui/installed.js). A missing bundle id is left empty.
 #[cfg(any(target_os = "macos", test))]
 fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Program> {
     let app = app_path.display();
@@ -124,11 +125,12 @@ fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Progra
     };
     let info = info.as_dictionary()?;
     let text = |key: &str| info.get(key).and_then(plist::Value::as_string).map(str::to_owned);
-    program_entry(
+    let (name, version, location, _) = program_entry(
         text("CFBundleName"),
         text("CFBundleShortVersionString"),
         Some(app_path.to_string_lossy().into_owned()),
-    )
+    )?;
+    Some((name, version, location, text("CFBundleIdentifier").unwrap_or_default()))
 }
 
 /// The folders macOS apps are installed in: for all users, and for this user.
@@ -416,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_name_version_and_path_of_a_mac_app() {
+    fn reads_name_version_path_and_bundle_id_of_a_mac_app() {
         let app = Path::new("/Applications").join("NovaPad.app");
         let plist = xml_info_plist(
             "<key>CFBundleIdentifier</key><string>com.novapad.app</string>\
@@ -427,13 +429,14 @@ mod tests {
 
         assert_eq!(
             mac_app_entry(&plist, &app),
-            Some(("NovaPad".into(), "1.6.18".into(), lossy(&app)))
+            Some(("NovaPad".into(), "1.6.18".into(), lossy(&app), "com.novapad.app".into()))
         );
     }
 
     #[test]
     fn reads_a_binary_info_plist() {
         let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), "io.novapdf.app".into());
         info.insert("CFBundleName".into(), "NovaQuire".into());
         info.insert("CFBundleShortVersionString".into(), "0.3.0".into());
         let mut binary = Vec::new();
@@ -442,19 +445,24 @@ mod tests {
 
         assert_eq!(
             mac_app_entry(&binary, &app),
-            Some(("NovaQuire".into(), "0.3.0".into(), lossy(&app)))
+            Some(("NovaQuire".into(), "0.3.0".into(), lossy(&app), "io.novapdf.app".into()))
         );
     }
 
     #[test]
-    fn keeps_a_mac_app_without_a_version_as_empty_text() {
+    fn keeps_a_mac_app_without_a_version_or_bundle_id_as_empty_text() {
         let app = Path::new("/Applications").join("nmtr.app");
-        let plist = xml_info_plist("<key>CFBundleName</key><string>nmtr</string>");
-
-        assert_eq!(
-            mac_app_entry(&plist, &app),
-            Some(("nmtr".into(), String::new(), lossy(&app)))
-        );
+        for entries in [
+            "<key>CFBundleName</key><string>nmtr</string>",
+            "<key>CFBundleName</key><string>nmtr</string>\
+             <key>CFBundleIdentifier</key><integer>7</integer>",
+        ] {
+            assert_eq!(
+                mac_app_entry(&xml_info_plist(entries), &app),
+                Some(("nmtr".into(), String::new(), lossy(&app), String::new())),
+                "{entries}"
+            );
+        }
     }
 
     #[test]
@@ -526,9 +534,10 @@ mod tests {
             self
         }
 
-        fn app(mut self, app: &Path, name: &str, version: &str) -> Self {
+        fn app(mut self, app: &Path, name: &str, version: &str, bundle_id: &str) -> Self {
             let plist = xml_info_plist(&format!(
-                "<key>CFBundleName</key><string>{name}</string>\
+                "<key>CFBundleIdentifier</key><string>{bundle_id}</string>\
+                 <key>CFBundleName</key><string>{name}</string>\
                  <key>CFBundleShortVersionString</key><string>{version}</string>"
             ));
             self.files.insert(app.join("Contents").join("Info.plist"), plist);
@@ -553,18 +562,32 @@ mod tests {
         let shared = PathBuf::from("/Applications");
         let user = Path::new("/Users/ana").join("Applications");
         let disk = FakeDisk::new()
-            .folder(&shared, &["NovaPad.app"])
-            .folder(&user, &["Lumia.app"])
-            .app(&shared.join("NovaPad.app"), "NovaPad", "1.6.18")
-            .app(&user.join("Lumia.app"), "Lumia", "3.0.0");
+            .folder(&shared, &["NovaFinder.app"])
+            .folder(&user, &["NovaClipboard.app"])
+            .app(&shared.join("NovaFinder.app"), "NovaFinder", "1.2.0", "com.novafinder.app")
+            .app(&user.join("NovaClipboard.app"), "NovaClipboard", "2.0.1", "io.haunc.NovaClipboard");
 
         assert_eq!(
             disk.find(&[shared.clone(), user.clone()]),
             vec![
-                ("NovaPad".into(), "1.6.18".into(), lossy(&shared.join("NovaPad.app"))),
-                ("Lumia".into(), "3.0.0".into(), lossy(&user.join("Lumia.app"))),
+                (
+                    "NovaFinder".into(),
+                    "1.2.0".into(),
+                    lossy(&shared.join("NovaFinder.app")),
+                    "com.novafinder.app".into()
+                ),
+                (
+                    "NovaClipboard".into(),
+                    "2.0.1".into(),
+                    lossy(&user.join("NovaClipboard.app")),
+                    "io.haunc.NovaClipboard".into()
+                ),
             ]
         );
+    }
+
+    fn nmtr_in(folder: &Path) -> Program {
+        ("nmtr".into(), "1.0.6".into(), lossy(&folder.join("nmtr.app")), "com.nmtr.app".into())
     }
 
     #[test]
@@ -572,14 +595,11 @@ mod tests {
         let shared = PathBuf::from("/Applications");
         let disk = FakeDisk::new()
             .folder(&shared, &[".DS_Store", "Utilities", "NovaPad.app.zip", "notes.txt", "nmtr.app"])
-            .app(&shared.join("Utilities"), "Utilities", "1.0")
-            .app(&shared.join("NovaPad.app.zip"), "NovaPad", "1.6.18")
-            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6");
+            .app(&shared.join("Utilities"), "Utilities", "1.0", "com.apple.utilities")
+            .app(&shared.join("NovaPad.app.zip"), "NovaPad", "1.6.18", "com.novapad.app")
+            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6", "com.nmtr.app");
 
-        assert_eq!(
-            disk.find(&[shared.clone()]),
-            vec![("nmtr".into(), "1.0.6".into(), lossy(&shared.join("nmtr.app")))]
-        );
+        assert_eq!(disk.find(&[shared.clone()]), vec![nmtr_in(&shared)]);
     }
 
     #[test]
@@ -590,12 +610,9 @@ mod tests {
         let disk = FakeDisk::new()
             .unreadable_folder(&denied, io::ErrorKind::PermissionDenied)
             .folder(&shared, &["nmtr.app"])
-            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6");
+            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6", "com.nmtr.app");
 
-        assert_eq!(
-            disk.find(&[missing, denied, shared.clone()]),
-            vec![("nmtr".into(), "1.0.6".into(), lossy(&shared.join("nmtr.app")))]
-        );
+        assert_eq!(disk.find(&[missing, denied, shared.clone()]), vec![nmtr_in(&shared)]);
     }
 
     #[test]
@@ -603,13 +620,10 @@ mod tests {
         let shared = PathBuf::from("/Applications");
         let mut disk = FakeDisk::new()
             .folder(&shared, &["Broken.app", "Empty.app", "nmtr.app"])
-            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6");
+            .app(&shared.join("nmtr.app"), "nmtr", "1.0.6", "com.nmtr.app");
         disk.files.insert(shared.join("Broken.app").join("Contents").join("Info.plist"), b"<plist".to_vec());
 
-        assert_eq!(
-            disk.find(&[shared.clone()]),
-            vec![("nmtr".into(), "1.0.6".into(), lossy(&shared.join("nmtr.app")))]
-        );
+        assert_eq!(disk.find(&[shared.clone()]), vec![nmtr_in(&shared)]);
     }
 
     /// A new, empty folder under the OS temp folder, removed when dropped.
@@ -638,7 +652,8 @@ mod tests {
         std::fs::write(
             contents.join("Info.plist"),
             xml_info_plist(
-                "<key>CFBundleName</key><string>NovaPad</string>\
+                "<key>CFBundleIdentifier</key><string>com.novapad.app</string>\
+                 <key>CFBundleName</key><string>NovaPad</string>\
                  <key>CFBundleShortVersionString</key><string>1.6.18</string>",
             ),
         )
@@ -648,7 +663,12 @@ mod tests {
 
         assert_eq!(
             find_mac_apps(&[missing, folder.0.clone()], folder_names, read_info_plist),
-            vec![("NovaPad".into(), "1.6.18".into(), lossy(&folder.0.join("NovaPad.app")))]
+            vec![(
+                "NovaPad".into(),
+                "1.6.18".into(),
+                lossy(&folder.0.join("NovaPad.app")),
+                "com.novapad.app".into()
+            )]
         );
     }
 
@@ -672,7 +692,8 @@ mod tests {
             Some((
                 "NovaPad 1.6.18".into(),
                 "1.6.18".into(),
-                r"C:\Apps\NovaPad".into()
+                r"C:\Apps\NovaPad".into(),
+                String::new()
             ))
         );
     }
@@ -681,7 +702,7 @@ mod tests {
     fn keeps_a_program_without_version_or_folder_as_empty_text() {
         assert_eq!(
             program_entry(Some("nmtr".into()), None, None),
-            Some(("nmtr".into(), String::new(), String::new()))
+            Some(("nmtr".into(), String::new(), String::new(), String::new()))
         );
     }
 

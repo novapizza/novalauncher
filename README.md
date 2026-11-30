@@ -208,6 +208,17 @@ is in `src-tauri/src/install/` (NOV-071).
 - **Where apps go on macOS.** The `.app` from a `.dmg` or `.zip` is copied to
   `/Applications`, or to `~/Applications` when `/Applications` cannot be
   written. `.pkg` releases are not installed (they need admin rights).
+- **Quarantine on macOS.** The launcher does not set the
+  `com.apple.quarantine` attribute on its downloads or on the installed app.
+  Reason: before the app is moved into place, the launcher already runs the
+  checks Gatekeeper would run on first launch, on the exact bundle that is
+  installed: `codesign --verify --deep --strict`, the expected Team ID and
+  bundle id, and `spctl --assess --type execute` (Gatekeeper's notarization
+  policy). It refuses the install if any of them fails. Quarantine would
+  only add a "downloaded from the Internet" dialog for an app the launcher
+  has already verified. XProtect and macOS's own launch-time checks of
+  notarized apps still run. The code is `place_app` in
+  `src-tauri/src/install/mod.rs`.
 - **On the card.** While it runs, the card shows a progress bar
   (downloading with a percent when the server gives a size, otherwise a
   moving bar; then verifying, then installing) and the button is disabled,
@@ -245,11 +256,37 @@ still gives `NovaPDF` as its Windows product name, so the launcher also
 accepts both `NovaPDF` and `NovaQuire` for that app (`WINDOWS_PRODUCT_NAMES`
 in `src/ui/installed.js`).
 
+On macOS the launcher lists the `.app` bundles at the top level of
+`/Applications` and `~/Applications` (the second only when `HOME` is an
+absolute path) and reads each one's `Contents/Info.plist`. It only reads
+folder listings and these files; it runs nothing. An app counts as installed
+when its `CFBundleIdentifier` is the novasuite macOS `bundleId` of a product
+(for example `com.novafinder.app` for NovaFinder), or when its
+`CFBundleName` matches the Windows `productName` the same way as on Windows.
+The card then shows **Installed** with the app's
+`CFBundleShortVersionString`, and the path of the `.app` in the pill's
+tooltip.
+
+Remaining gaps on macOS:
+
+- Only the top level of the two folders is read. An app kept in a subfolder
+  (such as `/Applications/Utilities`) or anywhere else is not found.
+- The bundle id must equal novasuite's `bundleId` exactly. A build with
+  another id, such as NovaClipboard's debug build
+  (`io.haunc.NovaClipboard.debug`), is not counted.
+- An app is skipped when its `Info.plist` is missing, is not a valid plist,
+  is larger than 1 MB, or has no `CFBundleName`.
+- Detection does not check the app's signature: any app with a matching
+  bundle id or name counts as installed. Signatures are only checked when
+  the launcher installs an app.
+
+Linux detection is not built; there no app shows as installed.
+
 The lookup never delays the first frame: the result of the last lookup is
-cached in `localStorage` and painted first; the registry is read after first
-paint, on a background thread, and again each time the window gets focus or
-becomes visible. The cards are redrawn only when the result changes. macOS
-and Linux detection is not built yet; there no app shows as installed.
+cached in `localStorage` and painted first; the registry (or, on macOS, the
+two Applications folders) is read after first paint, on a background
+thread, and again each time the window gets focus or becomes visible. The
+cards are redrawn only when the result changes.
 
 Known gap: NovaKey ships for Windows, but novasuite only has its macOS
 bundle id (it leaves out a platform whose id is not known). The launcher has
