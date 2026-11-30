@@ -1,6 +1,8 @@
 // Release builds on Windows get no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod install;
+
 const PRODUCT_PAGE_BASE: &str = "https://novasuite.coding4pizza.com/";
 
 /// Same rule as the catalog (NOV-002 "Injection safety"): the slug comes from
@@ -229,6 +231,36 @@ async fn installed_programs() -> Result<Vec<Program>, String> {
         .map_err(|error| format!("could not list installed programs: {error}"))
 }
 
+/// Installs a Nova product from its release manifest (NOV-071). Contract, for
+/// the UI: `invoke('install_product', { productId })` resolves when the app is
+/// installed and rejects with a message; progress arrives as
+/// `install-progress` events `{ productId, state, percent?, message? }`.
+/// Details in `install/mod.rs`. Async and on a blocking thread, so a download
+/// never holds up the window or first paint.
+#[tauri::command]
+async fn install_product(app: tauri::AppHandle, product_id: String) -> Result<(), String> {
+    use tauri::Emitter;
+    let os = install::Os::current().ok_or("install is only supported on Windows and macOS")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut report = |progress: install::Progress| {
+            if let Err(error) = app.emit(install::PROGRESS_EVENT, progress.payload(&product_id)) {
+                eprintln!("novalauncher: could not send install progress: {error}");
+            }
+        };
+        install::run_install(
+            install::PRODUCTS,
+            &product_id,
+            os,
+            install::Arch::current(),
+            &install::RealSystem,
+            &mut report,
+        )
+    })
+    .await
+    .map_err(|error| format!("install stopped unexpectedly: {error}"))?
+    .map_err(|error| error.to_string())
+}
+
 /// Marker read by scripts/measure-startup.mjs (READY_MARKER there).
 const READY_MARKER: &str = "novalauncher:first-usable-window";
 
@@ -348,7 +380,12 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![open_product_page, first_paint, installed_programs])
+        .invoke_handler(tauri::generate_handler![
+            open_product_page,
+            first_paint,
+            installed_programs,
+            install_product
+        ])
         .run(tauri::generate_context!())
         .expect("novalauncher failed to start");
 }

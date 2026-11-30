@@ -1,0 +1,996 @@
+//! Install engine tests. The OS is replaced by `Fake`, so no test downloads,
+//! runs an installer, checks a real signature or mounts a disk image.
+
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use reqwest::Url;
+use sha2::Digest as _;
+
+use super::system::{check_signing_identity, parse_mount_point};
+use super::*;
+
+const PUBLISHER: &str = "Nova Test Publisher";
+const TEAM_ID: &str = "ABCDE12345";
+const BUNDLE_ID: &str = "com.novapad.app";
+const WIN_MANIFEST: &str = "https://r2.test/latest.yml";
+const MAC_MANIFEST: &str = "https://r2.test/latest-mac.yml";
+const JSON_MANIFEST: &str = "https://r2.test/latest/latest.json";
+const PAYLOAD: &[u8] = b"installer bytes";
+
+fn sha512_b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(bytes))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn url(text: &str) -> Url {
+    Url::parse(text).unwrap()
+}
+
+fn windows_yml(file: &str, sha512: &str) -> String {
+    format!(
+        "version: 1.6.18\nfiles:\n  - url: {file}\n    sha512: {sha512}\n    size: 15\npath: {file}\nsha512: {sha512}\nreleaseDate: '2026-11-26T10:00:00.000Z'\n"
+    )
+}
+
+/// The shape of NovaPad's live latest-mac.yml (NOV-070): zip and dmg for both
+/// architectures, every entry listed twice.
+fn mac_yml(sha512: &str) -> String {
+    let mut text = String::from("version: 1.6.18\nfiles:\n");
+    for _ in 0..2 {
+        for file in [
+            "NovaPad-1.6.18-mac-x64.zip",
+            "NovaPad-1.6.18-mac-arm64.zip",
+            "NovaPad-x64.dmg",
+            "NovaPad-arm64.dmg",
+        ] {
+            text.push_str(&format!("  - url: {file}\n    sha512: {sha512}\n    size: 15\n"));
+        }
+    }
+    text.push_str(&format!("path: NovaPad-1.6.18-mac-x64.zip\nsha512: {sha512}\n"));
+    text
+}
+
+fn mac_zip_yml(sha512: &str) -> String {
+    format!("version: 1.6.18\nfiles:\n  - url: NovaPad-1.6.18-mac-arm64.zip\n    sha512: {sha512}\n")
+}
+
+/// The shape of NovaKey's live latest.json (NOV-066).
+fn novakey_json(sha256: &str) -> String {
+    format!(
+        r#"{{"version":"0.3.7","windows":{{"url":"https://r2.test/v0.3.7/NovaKey-windows.zip","sha256":"{sha256}"}}}}"#
+    )
+}
+
+/// Tests run in parallel and the busy guard is process-wide, so every fixture
+/// product gets its own slug.
+fn unique_slug() -> &'static str {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    Box::leak(format!("test-product-{n}").into_boxed_str())
+}
+
+fn windows_product(
+    format: ManifestFormat,
+    exe_installer: Option<ExeInstaller>,
+    publisher: Option<&'static str>,
+    portable: Option<Portable>,
+) -> Product {
+    let manifest_url = if format == ManifestFormat::Json { JSON_MANIFEST } else { WIN_MANIFEST };
+    Product {
+        slug: unique_slug(),
+        windows: Some(WindowsRelease { manifest_url, format, exe_installer, publisher, portable }),
+        mac: None,
+    }
+}
+
+fn nsis_product() -> Product {
+    windows_product(ManifestFormat::Yaml, Some(ExeInstaller::Nsis), Some(PUBLISHER), None)
+}
+
+fn portable_product() -> Product {
+    windows_product(
+        ManifestFormat::Json,
+        None,
+        Some(PUBLISHER),
+        Some(Portable { folder: "NovaKey", exe: "NovaKey.exe" }),
+    )
+}
+
+fn mac_product(team_id: Option<&'static str>) -> Product {
+    Product {
+        slug: unique_slug(),
+        windows: None,
+        mac: Some(MacRelease {
+            manifest_url: MAC_MANIFEST,
+            format: ManifestFormat::Yaml,
+            bundle_id: BUNDLE_ID,
+            team_id,
+        }),
+    }
+}
+
+/// Stands in for the OS. It records each call, and writes the files a real
+/// download, unzip or disk image would produce, under its own temp folder.
+struct Fake {
+    root: tempfile::TempDir,
+    manifest: Result<String, String>,
+    payload: Vec<u8>,
+    download_error: Option<String>,
+    chunks: Vec<(u64, Option<u64>)>,
+    authenticode: Result<(), String>,
+    run_result: Result<(), String>,
+    zip_files: Vec<(String, Vec<u8>)>,
+    dmg_app: Option<&'static str>,
+    mount_outside: bool,
+    /// hdiutil mounts the image but its output names no mount point.
+    mount_unreported: bool,
+    app_signature: Result<(), String>,
+    app_dirs: Vec<PathBuf>,
+    calls: RefCell<Vec<String>>,
+    runs: RefCell<Vec<(PathBuf, Vec<OsString>)>>,
+}
+
+impl Fake {
+    fn new(manifest: String) -> Fake {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["tmp", "programs", "home"] {
+            fs::create_dir(root.path().join(dir)).unwrap();
+        }
+        let app_dirs = vec![root.path().join("Applications"), root.path().join("home").join("Applications")];
+        fs::create_dir(&app_dirs[0]).unwrap();
+        Fake {
+            root,
+            manifest: Ok(manifest),
+            payload: PAYLOAD.to_vec(),
+            download_error: None,
+            chunks: Vec::new(),
+            authenticode: Ok(()),
+            run_result: Ok(()),
+            zip_files: Vec::new(),
+            dmg_app: Some("NovaPad.app"),
+            mount_outside: false,
+            mount_unreported: false,
+            app_signature: Ok(()),
+            app_dirs,
+            calls: RefCell::new(Vec::new()),
+            runs: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
+
+    fn called(&self, name: &str) -> bool {
+        self.calls().iter().any(|call| call.split(' ').next() == Some(name))
+    }
+
+    fn temp_is_empty(&self) -> bool {
+        fs::read_dir(self.temp_root()).unwrap().next().is_none()
+    }
+
+    fn programs(&self) -> PathBuf {
+        self.root.path().join("programs")
+    }
+
+    fn log(&self, call: String) {
+        self.calls.borrow_mut().push(call);
+    }
+}
+
+fn write_file(path: &Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+impl System for Fake {
+    fn fetch_text(&self, url: &Url, _max_bytes: u64) -> Result<String, String> {
+        self.log(format!("fetch {url}"));
+        self.manifest.clone()
+    }
+
+    fn download(
+        &self,
+        url: &Url,
+        dest: &Path,
+        _max_bytes: u64,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), String> {
+        self.log(format!("download {url}"));
+        if let Some(error) = &self.download_error {
+            write_file(dest, b"partial");
+            return Err(error.clone());
+        }
+        for &(done, total) in &self.chunks {
+            progress(done, total);
+        }
+        write_file(dest, &self.payload);
+        Ok(())
+    }
+
+    fn temp_root(&self) -> PathBuf {
+        self.root.path().join("tmp")
+    }
+
+    fn list_zip(&self, _zip: &Path) -> Result<Vec<String>, String> {
+        self.log("list_zip".into());
+        Ok(self.zip_files.iter().map(|(name, _)| name.clone()).collect())
+    }
+
+    fn extract_zip(&self, _zip: &Path, dest: &Path) -> Result<(), String> {
+        self.log("extract_zip".into());
+        for (name, bytes) in &self.zip_files {
+            write_file(&dest.join(name), bytes);
+        }
+        Ok(())
+    }
+
+    fn verify_authenticode(&self, file: &Path, publisher: &str) -> Result<(), String> {
+        let name = file.file_name().unwrap().to_string_lossy();
+        self.log(format!("authenticode {name} {publisher}"));
+        self.authenticode.clone()
+    }
+
+    fn system32(&self) -> PathBuf {
+        PathBuf::from(r"C:\Windows\System32")
+    }
+
+    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), String> {
+        self.log("run".into());
+        self.runs.borrow_mut().push((program.to_path_buf(), args.to_vec()));
+        self.run_result.clone()
+    }
+
+    fn programs_dir(&self) -> Result<PathBuf, String> {
+        Ok(self.programs())
+    }
+
+    fn attach_dmg(&self, _dmg: &Path, mount_root: &Path) -> Result<PathBuf, String> {
+        self.log("attach_dmg".into());
+        let mount = if self.mount_outside {
+            self.root.path().join("elsewhere")
+        } else {
+            mount_root.join("dmg.Ab12")
+        };
+        fs::create_dir_all(&mount).unwrap();
+        if let Some(app) = self.dmg_app {
+            write_file(&mount.join(app).join("Contents").join("Info.plist"), b"new");
+        }
+        if self.mount_unreported {
+            return Err("hdiutil reported no mount point".into());
+        }
+        Ok(mount)
+    }
+
+    fn detach_dmg(&self, mount: &Path) -> Result<(), String> {
+        self.log(format!("detach_dmg {}", mount.file_name().unwrap_or_default().to_string_lossy()));
+        fs::remove_dir_all(mount).map_err(|error| error.to_string())
+    }
+
+    fn copy_app(&self, app: &Path, dest: &Path) -> Result<(), String> {
+        self.log("copy_app".into());
+        copy_dir(app, dest);
+        Ok(())
+    }
+
+    fn verify_app(&self, _app: &Path, team_id: &str, bundle_id: &str) -> Result<(), String> {
+        self.log(format!("verify_app {team_id} {bundle_id}"));
+        self.app_signature.clone()
+    }
+
+    fn mac_app_dirs(&self) -> Vec<PathBuf> {
+        self.app_dirs.clone()
+    }
+}
+
+fn install_on(fake: &Fake, product: Product, os: Os, arch: Arch) -> (Result<(), InstallError>, Vec<Progress>) {
+    let mut events = Vec::new();
+    let result = run_install(&[product], product.slug, os, arch, fake, &mut |progress| events.push(progress));
+    (result, events)
+}
+
+fn nsis_fake() -> Fake {
+    Fake::new(windows_yml("NovaPad-Setup-1.6.18.exe", &sha512_b64(PAYLOAD)))
+}
+
+// ---- Event contract ----
+
+#[test]
+fn progress_payload_names_the_product_and_state() {
+    assert_eq!(
+        Progress::Downloading { percent: Some(42) }.payload("novapad"),
+        serde_json::json!({"productId": "novapad", "state": "downloading", "percent": 42})
+    );
+    assert_eq!(
+        Progress::Downloading { percent: None }.payload("novapad"),
+        serde_json::json!({"productId": "novapad", "state": "downloading", "percent": null})
+    );
+    for (progress, state) in [
+        (Progress::Verifying, "verifying"),
+        (Progress::Installing, "installing"),
+        (Progress::Done, "done"),
+    ] {
+        assert_eq!(progress.payload("nmtr"), serde_json::json!({"productId": "nmtr", "state": state}));
+    }
+    assert_eq!(
+        Progress::Error("hash mismatch".into()).payload("nmtr"),
+        serde_json::json!({"productId": "nmtr", "state": "error", "message": "hash mismatch"})
+    );
+}
+
+// ---- Manifest parsing ----
+
+#[test]
+fn reads_the_windows_installer_and_its_sha512_from_latest_yml() {
+    let sha = sha512_b64(b"x");
+    let asset = parse_manifest(
+        &windows_yml("NovaPad-Setup-1.6.18.exe", &sha),
+        ManifestFormat::Yaml,
+        Os::Windows,
+        Arch::X64,
+        &url(WIN_MANIFEST),
+    )
+    .unwrap();
+    assert_eq!(asset.url, url("https://r2.test/NovaPad-Setup-1.6.18.exe"));
+    assert_eq!(asset.file_name, "NovaPad-Setup-1.6.18.exe");
+    assert_eq!(asset.hash, Hash::Sha512(sha2::Sha512::digest(b"x").to_vec()));
+}
+
+#[test]
+fn picks_the_dmg_for_this_architecture_from_latest_mac_yml() {
+    let text = mac_yml(&sha512_b64(b"x"));
+    let pick = |arch| {
+        parse_manifest(&text, ManifestFormat::Yaml, Os::Mac, arch, &url(MAC_MANIFEST)).unwrap().file_name
+    };
+    assert_eq!(pick(Arch::Arm64), "NovaPad-arm64.dmg");
+    assert_eq!(pick(Arch::X64), "NovaPad-x64.dmg");
+}
+
+#[test]
+fn reads_an_asset_from_a_platforms_block() {
+    let sha = sha256_hex(b"x");
+    let text = format!(
+        "version: 0.2.2\nplatforms:\n  darwin-aarch64:\n    url: https://r2.test/NovaQuire.app.tar.gz\n    signature: abc\n  windows-x86_64:\n    url: https://r2.test/NovaQuire_0.2.2_x64-setup.exe\n    sha256: {sha}\n"
+    );
+    let asset = parse_manifest(&text, ManifestFormat::Yaml, Os::Windows, Arch::X64, &url(WIN_MANIFEST)).unwrap();
+    assert_eq!(asset.file_name, "NovaQuire_0.2.2_x64-setup.exe");
+    assert_eq!(asset.hash, Hash::Sha256(sha2::Sha256::digest(b"x").to_vec()));
+}
+
+#[test]
+fn reads_the_windows_zip_and_its_sha256_from_latest_json() {
+    let sha = sha256_hex(b"x");
+    let asset =
+        parse_manifest(&novakey_json(&sha), ManifestFormat::Json, Os::Windows, Arch::X64, &url(JSON_MANIFEST))
+            .unwrap();
+    assert_eq!(asset.url, url("https://r2.test/v0.3.7/NovaKey-windows.zip"));
+    assert_eq!(asset.file_name, "NovaKey-windows.zip");
+    assert_eq!(asset.hash, Hash::Sha256(sha2::Sha256::digest(b"x").to_vec()));
+}
+
+#[test]
+fn refuses_a_manifest_entry_without_a_hash() {
+    let text = "version: 1.0.0\nfiles:\n  - url: NovaPad-Setup-1.0.0.exe\n    size: 15\n";
+    let result = parse_manifest(text, ManifestFormat::Yaml, Os::Windows, Arch::X64, &url(WIN_MANIFEST));
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("hash")), "{result:?}");
+}
+
+#[test]
+fn refuses_a_sparkle_appcast_as_it_carries_no_hash() {
+    let text = r#"<rss><channel><item><enclosure url="https://r2.test/NovaClipboard-0.6.0.dmg" sparkle:edSignature="abc" length="10"/></item></channel></rss>"#;
+    let result = parse_manifest(text, ManifestFormat::Appcast, Os::Mac, Arch::Arm64, &url(MAC_MANIFEST));
+    assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
+}
+
+#[test]
+fn refuses_an_asset_url_that_is_not_https_on_the_manifest_host() {
+    let sha = sha512_b64(b"x");
+    for file in [
+        "http://r2.test/NovaPad-Setup.exe",
+        "https://evil.test/NovaPad-Setup.exe",
+        "https://r2.test:8443/NovaPad-Setup.exe",
+        "https://user:pw@r2.test/NovaPad-Setup.exe",
+        "file:///C:/NovaPad-Setup.exe",
+    ] {
+        let result =
+            parse_manifest(&windows_yml(file, &sha), ManifestFormat::Yaml, Os::Windows, Arch::X64, &url(WIN_MANIFEST));
+        assert!(matches!(result, Err(InstallError::BadUrl(_))), "{file}: {result:?}");
+    }
+}
+
+#[test]
+fn accepts_an_absolute_https_url_on_the_manifest_host() {
+    let text = windows_yml("https://r2.test/v1/NovaPad-Setup.exe", &sha512_b64(b"x"));
+    let asset = parse_manifest(&text, ManifestFormat::Yaml, Os::Windows, Arch::X64, &url(WIN_MANIFEST)).unwrap();
+    assert_eq!(asset.url, url("https://r2.test/v1/NovaPad-Setup.exe"));
+}
+
+#[test]
+fn refuses_an_unsafe_or_unexpected_file_name() {
+    let sha = sha512_b64(b"x");
+    for file in [
+        "Nova%20Pad.exe",
+        "NovaPad%2F..%2Fx.exe",
+        "NovaPad-Setup.bat",
+        ".hidden.exe",
+        "NovaPad-Setup.exe%00.txt",
+        "a..exe",
+    ] {
+        let result =
+            parse_manifest(&windows_yml(file, &sha), ManifestFormat::Yaml, Os::Windows, Arch::X64, &url(WIN_MANIFEST));
+        assert!(matches!(result, Err(InstallError::BadFileName(_))), "{file}: {result:?}");
+    }
+}
+
+#[test]
+fn refuses_a_manifest_that_is_not_valid_json() {
+    let result = parse_manifest("{not json", ManifestFormat::Json, Os::Windows, Arch::X64, &url(JSON_MANIFEST));
+    assert!(matches!(result, Err(InstallError::Manifest(_))), "{result:?}");
+}
+
+#[test]
+fn refuses_a_manifest_without_an_installer_for_this_os() {
+    let text = mac_zip_yml(&sha512_b64(b"x"));
+    let result = parse_manifest(&text, ManifestFormat::Yaml, Os::Windows, Arch::X64, &url(WIN_MANIFEST));
+    assert!(matches!(result, Err(InstallError::Manifest(_))), "{result:?}");
+}
+
+#[test]
+fn refuses_a_hash_with_the_wrong_encoding_or_length() {
+    for sha in ["not base64!", "YWJj"] {
+        let result = parse_manifest(
+            &windows_yml("NovaPad-Setup.exe", sha),
+            ManifestFormat::Yaml,
+            Os::Windows,
+            Arch::X64,
+            &url(WIN_MANIFEST),
+        );
+        assert!(matches!(result, Err(InstallError::Manifest(_))), "{sha}: {result:?}");
+    }
+    let result =
+        parse_manifest(&novakey_json("abc"), ManifestFormat::Json, Os::Windows, Arch::X64, &url(JSON_MANIFEST));
+    assert!(matches!(result, Err(InstallError::Manifest(_))), "{result:?}");
+}
+
+// ---- Hash check ----
+
+fn file_with(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("download.bin");
+    fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn accepts_a_file_whose_hash_matches() {
+    // Published test vectors for "abc" (FIPS 180-2).
+    let (_dir, path) = file_with(b"abc");
+    let sha256 = hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let sha512 = hex("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    assert_eq!(verify_hash(&path, &Hash::Sha256(sha256)), Ok(()));
+    assert_eq!(verify_hash(&path, &Hash::Sha512(sha512)), Ok(()));
+}
+
+#[test]
+fn refuses_a_file_whose_hash_does_not_match() {
+    let (_dir, path) = file_with(b"abd");
+    let sha256 = hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(verify_hash(&path, &Hash::Sha256(sha256)), Err(InstallError::HashMismatch));
+}
+
+// ---- Archive entries and installer commands ----
+
+#[test]
+fn accepts_archive_entries_inside_the_extract_folder() {
+    for entry in ["NovaKey.exe", "res/a.dat", "NovaPad.app/Contents/Info.plist", "dir/"] {
+        assert!(is_safe_archive_entry(entry), "{entry}");
+    }
+}
+
+#[test]
+fn refuses_archive_entries_that_could_leave_the_extract_folder() {
+    for entry in ["../evil.exe", "a/../../evil", "/etc/passwd", r"C:\evil.exe", r"a\..\..\evil", "C:evil", "", "a\0b"] {
+        assert!(!is_safe_archive_entry(entry), "{entry:?}");
+    }
+}
+
+#[test]
+fn runs_an_nsis_installer_with_its_silent_switch() {
+    let file = Path::new(r"C:\Temp\NovaPad-Setup.exe");
+    assert_eq!(
+        installer_command(Some(ExeInstaller::Nsis), file, Path::new(r"C:\Windows\System32")),
+        Ok((file.to_path_buf(), vec![OsString::from("/S")]))
+    );
+}
+
+#[test]
+fn runs_an_msi_with_msiexec_quietly() {
+    let file = Path::new(r"C:\Temp\NovaQuire.msi");
+    let system32 = Path::new(r"C:\Windows\System32");
+    assert_eq!(
+        installer_command(None, file, system32),
+        Ok((
+            system32.join("msiexec.exe"),
+            vec!["/i".into(), file.as_os_str().to_owned(), "/qn".into(), "/norestart".into()]
+        ))
+    );
+}
+
+#[test]
+fn refuses_an_exe_whose_installer_type_is_unknown() {
+    let result = installer_command(None, Path::new(r"C:\Temp\Setup.exe"), Path::new(r"C:\Windows\System32"));
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("silent")), "{result:?}");
+}
+
+// ---- macOS tool output ----
+
+const CODESIGN_OUTPUT: &str = "Executable=/tmp/NovaPad.app/Contents/MacOS/NovaPad\nIdentifier=com.novapad.app\nFormat=app bundle with Mach-O thin (arm64)\nTeamIdentifier=ABCDE12345\n";
+
+#[test]
+fn accepts_an_app_signed_by_the_pinned_team_with_the_expected_bundle_id() {
+    assert_eq!(check_signing_identity(CODESIGN_OUTPUT, TEAM_ID, BUNDLE_ID), Ok(()));
+}
+
+#[test]
+fn refuses_an_app_from_another_team_or_without_a_team() {
+    assert!(check_signing_identity(CODESIGN_OUTPUT, "ZZZZZ99999", BUNDLE_ID).is_err());
+    let ad_hoc = CODESIGN_OUTPUT.replace("TeamIdentifier=ABCDE12345", "TeamIdentifier=not set");
+    assert!(check_signing_identity(&ad_hoc, TEAM_ID, BUNDLE_ID).is_err());
+}
+
+#[test]
+fn refuses_an_app_with_another_bundle_id() {
+    assert!(check_signing_identity(CODESIGN_OUTPUT, TEAM_ID, "com.evil.app").is_err());
+}
+
+#[test]
+fn reads_the_mount_point_from_hdiutil_plist_output() {
+    let plist = "<plist><dict><key>system-entities</key><array><dict><key>dev-entry</key><string>/dev/disk4</string></dict><dict><key>dev-entry</key><string>/dev/disk4s1</string><key>mount-point</key>\n\t<string>/private/tmp/x/dmg.Ab12</string></dict></array></dict></plist>";
+    assert_eq!(parse_mount_point(plist), Some(PathBuf::from("/private/tmp/x/dmg.Ab12")));
+    assert_eq!(parse_mount_point("<plist><dict></dict></plist>"), None);
+}
+
+// ---- Product table ----
+
+#[test]
+fn every_manifest_url_matches_the_novasuite_snapshot() {
+    let snapshot = include_str!("../../../src/ui/catalog.data.js");
+    assert!(!PRODUCTS.is_empty());
+    for product in PRODUCTS {
+        let urls = [product.windows.map(|w| w.manifest_url), product.mac.map(|m| m.manifest_url)];
+        for manifest in urls.into_iter().flatten() {
+            assert!(snapshot.contains(&format!("\"url\": \"{manifest}\"")), "{}: {manifest}", product.slug);
+        }
+    }
+}
+
+#[test]
+fn a_product_without_its_publisher_or_team_id_fails_before_any_download() {
+    for product in PRODUCTS {
+        for os in [Os::Windows, Os::Mac] {
+            let missing = match os {
+                Os::Windows => product.windows.is_some_and(|w| w.publisher.is_none()),
+                Os::Mac => product.mac.is_some_and(|m| m.team_id.is_none()),
+            };
+            if !missing {
+                continue;
+            }
+            let fake = Fake::new(String::new());
+            let (result, _) = install_on(&fake, *product, os, Arch::X64);
+            assert!(matches!(result, Err(InstallError::MissingData(_))), "{} {os:?}: {result:?}", product.slug);
+            assert!(fake.calls().is_empty(), "{} {os:?}: {:?}", product.slug, fake.calls());
+        }
+    }
+}
+
+// ---- Run guard and lookup ----
+
+#[test]
+fn refuses_a_second_install_of_the_same_product_while_one_runs() {
+    let first = begin("guard-test").unwrap();
+    assert!(matches!(begin("guard-test"), Err(InstallError::Busy(_))));
+    assert!(begin("guard-test-other").is_ok());
+    drop(first);
+    assert!(begin("guard-test").is_ok());
+}
+
+/// The refused call only rejects: an error event would land in the event
+/// stream of the install that is still running for the same product.
+#[test]
+fn refuses_a_second_install_without_touching_the_running_ones_events() {
+    let fake = nsis_fake();
+    let mut product = nsis_product();
+    product.slug = "guard-run-test";
+    let _running = begin("guard-run-test").unwrap();
+    let (result, events) = install_on(&fake, product, Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Busy(_))), "{result:?}");
+    assert!(events.is_empty(), "{events:?}");
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn refuses_an_unknown_or_unsafe_product_id() {
+    let fake = nsis_fake();
+    for id in ["nope", "../novapad", "NovaPad", ""] {
+        let mut events = Vec::new();
+        let result = run_install(&[nsis_product()], id, Os::Windows, Arch::X64, &fake, &mut |p| events.push(p));
+        assert!(matches!(result, Err(InstallError::UnknownProduct(_))), "{id:?}: {result:?}");
+        assert!(matches!(events.as_slice(), [Progress::Error(_)]), "{events:?}");
+    }
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn refuses_a_product_without_a_release_for_this_os() {
+    let fake = nsis_fake();
+    let (result, _) = install_on(&fake, nsis_product(), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::NoRelease(_))), "{result:?}");
+    assert!(fake.calls().is_empty());
+}
+
+// ---- Windows installs ----
+
+#[test]
+fn installs_an_nsis_exe_silently_after_the_hash_and_signature_checks() {
+    let fake = nsis_fake();
+    let (result, _) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        fake.calls(),
+        vec![
+            format!("fetch {WIN_MANIFEST}"),
+            "download https://r2.test/NovaPad-Setup-1.6.18.exe".to_string(),
+            format!("authenticode NovaPad-Setup-1.6.18.exe {PUBLISHER}"),
+            "run".to_string(),
+        ]
+    );
+    let runs = fake.runs.borrow();
+    assert_eq!(runs[0].0.file_name().unwrap(), "NovaPad-Setup-1.6.18.exe");
+    assert_eq!(runs[0].1, vec![OsString::from("/S")]);
+    assert!(runs[0].0.starts_with(fake.temp_root()));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn reports_download_percent_then_verifying_installing_and_done() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, Some(4)), (1, Some(4)), (2, Some(4)), (2, Some(4)), (4, Some(4))];
+    let (_, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert_eq!(
+        events,
+        vec![
+            Progress::Downloading { percent: Some(0) },
+            Progress::Downloading { percent: Some(25) },
+            Progress::Downloading { percent: Some(50) },
+            Progress::Downloading { percent: Some(100) },
+            Progress::Verifying,
+            Progress::Installing,
+            Progress::Done,
+        ]
+    );
+}
+
+#[test]
+fn reports_downloading_without_percent_when_the_size_is_unknown() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, None), (3, None), (15, None)];
+    let (_, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert_eq!(events[0], Progress::Downloading { percent: None });
+    assert_eq!(events[1], Progress::Verifying);
+}
+
+#[test]
+fn aborts_and_removes_the_download_when_the_hash_does_not_match() {
+    let fake = Fake::new(windows_yml("NovaPad-Setup-1.6.18.exe", &sha512_b64(b"other bytes")));
+    let (result, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert_eq!(result, Err(InstallError::HashMismatch));
+    assert!(!fake.called("authenticode") && !fake.called("run"), "{:?}", fake.calls());
+    assert!(fake.temp_is_empty());
+    assert_eq!(events.last(), Some(&Progress::Error(InstallError::HashMismatch.to_string())));
+}
+
+#[test]
+fn aborts_and_removes_the_download_when_the_signature_is_not_the_publishers() {
+    let mut fake = nsis_fake();
+    fake.authenticode = Err("signed by \"Someone Else\"".into());
+    let (result, _) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Signature(_))), "{result:?}");
+    assert!(!fake.called("run"));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn removes_a_partial_download_when_the_download_fails() {
+    let mut fake = nsis_fake();
+    fake.download_error = Some("connection reset".into());
+    let (result, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Download(_))), "{result:?}");
+    assert!(fake.temp_is_empty());
+    assert!(matches!(events.last(), Some(Progress::Error(message)) if message.contains("connection reset")));
+}
+
+#[test]
+fn reports_a_manifest_that_cannot_be_fetched() {
+    let mut fake = nsis_fake();
+    fake.manifest = Err("HTTP 404".into());
+    let (result, _) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Download(_))), "{result:?}");
+    assert!(!fake.called("download"));
+}
+
+#[test]
+fn reports_an_installer_that_fails_and_still_cleans_up() {
+    let mut fake = nsis_fake();
+    fake.run_result = Err("exit code 2".into());
+    let (result, _) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_an_exe_with_unknown_installer_type_before_downloading() {
+    let fake = nsis_fake();
+    let product = windows_product(ManifestFormat::Yaml, None, Some(PUBLISHER), None);
+    let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
+    assert!(!fake.called("download"));
+}
+
+#[test]
+fn installs_a_portable_zip_into_the_programs_folder_after_checking_its_exe() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"exe".to_vec()), ("res/a.dat".into(), b"data".to_vec())];
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert!(fake.called("list_zip") && fake.called("extract_zip"));
+    assert!(fake.calls().contains(&format!("authenticode NovaKey.exe {PUBLISHER}")));
+    assert!(!fake.called("run"));
+    assert_eq!(fs::read(fake.programs().join("NovaKey").join("NovaKey.exe")).unwrap(), b"exe");
+    assert_eq!(fs::read(fake.programs().join("NovaKey").join("res").join("a.dat")).unwrap(), b"data");
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn replaces_a_portable_install_whole_and_leaves_no_staging_folders() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"new".to_vec())];
+    write_file(&fake.programs().join("NovaKey").join("NovaKey.exe"), b"old");
+    write_file(&fake.programs().join("NovaKey").join("stale.dll"), b"old");
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(entries(&fake.programs()), vec!["NovaKey"]);
+    assert_eq!(entries(&fake.programs().join("NovaKey")), vec!["NovaKey.exe"]);
+    assert_eq!(fs::read(fake.programs().join("NovaKey").join("NovaKey.exe")).unwrap(), b"new");
+}
+
+/// A running NovaKey.exe keeps its folder from being moved. The install must
+/// fail without touching the installed copy.
+#[cfg(windows)]
+#[test]
+fn leaves_the_installed_portable_app_intact_when_it_cannot_be_replaced() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"new".to_vec()), ("added.dll".into(), b"new".to_vec())];
+    let installed = fake.programs().join("NovaKey");
+    write_file(&installed.join("NovaKey.exe"), b"old");
+    // Like a running program: others may read it, not write, delete or move it.
+    let _running = fs::OpenOptions::new().read(true).share_mode(1).open(installed.join("NovaKey.exe")).unwrap();
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert_eq!(entries(&fake.programs()), vec!["NovaKey"]);
+    assert_eq!(entries(&installed), vec!["NovaKey.exe"]);
+    assert_eq!(fs::read(installed.join("NovaKey.exe")).unwrap(), b"old");
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_a_zip_with_an_entry_outside_its_folder_before_extracting() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"exe".to_vec()), ("../evil.exe".into(), b"x".to_vec())];
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(!fake.called("extract_zip"));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_a_zip_without_the_expected_exe() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("Other.exe".into(), b"exe".to_vec())];
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(!fake.programs().join("NovaKey").exists());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn does_not_install_a_zip_whose_exe_signature_fails() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"exe".to_vec())];
+    fake.authenticode = Err("not signed".into());
+    let (result, _) = install_on(&fake, portable_product(), Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::Signature(_))), "{result:?}");
+    assert!(!fake.programs().join("NovaKey").exists());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_a_zip_without_portable_install_data_before_downloading() {
+    let fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    let product = windows_product(ManifestFormat::Json, None, Some(PUBLISHER), None);
+    let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
+    assert!(!fake.called("download"));
+}
+
+// ---- macOS installs ----
+
+fn mac_fake() -> Fake {
+    Fake::new(mac_yml(&sha512_b64(PAYLOAD)))
+}
+
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> =
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn installs_the_app_from_a_dmg_into_applications_and_detaches_it() {
+    let fake = mac_fake();
+    let (result, events) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Ok(()));
+    assert!(fake.calls().contains(&"download https://r2.test/NovaPad-arm64.dmg".to_string()));
+    assert!(fake.calls().contains(&format!("verify_app {TEAM_ID} {BUNDLE_ID}")));
+    assert!(fake.called("detach_dmg"));
+    assert_eq!(entries(&fake.app_dirs[0]), vec!["NovaPad.app"]);
+    assert!(fake.app_dirs[0].join("NovaPad.app/Contents/Info.plist").is_file());
+    assert!(fake.temp_is_empty());
+    assert_eq!(events.last(), Some(&Progress::Done));
+}
+
+#[test]
+fn installs_the_app_from_a_zip_after_checking_its_entries() {
+    let mut fake = Fake::new(mac_zip_yml(&sha512_b64(PAYLOAD)));
+    fake.zip_files = vec![("NovaPad.app/Contents/Info.plist".into(), b"new".to_vec())];
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Ok(()));
+    assert!(!fake.called("attach_dmg"));
+    assert!(fake.app_dirs[0].join("NovaPad.app/Contents/Info.plist").is_file());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_a_mac_zip_with_an_entry_outside_its_folder() {
+    let mut fake = Fake::new(mac_zip_yml(&sha512_b64(PAYLOAD)));
+    fake.zip_files = vec![("../../Library/LaunchAgents/x.plist".into(), b"x".to_vec())];
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(!fake.called("extract_zip"));
+}
+
+#[test]
+fn does_not_install_an_app_whose_signature_or_team_fails_and_detaches() {
+    let mut fake = mac_fake();
+    fake.app_signature = Err("TeamIdentifier ZZZZZ99999, expected ABCDE12345".into());
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Signature(_))), "{result:?}");
+    assert!(entries(&fake.app_dirs[0]).is_empty(), "{:?}", entries(&fake.app_dirs[0]));
+    assert!(fake.called("detach_dmg"));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_a_dmg_without_exactly_one_app_and_detaches() {
+    let mut fake = mac_fake();
+    fake.dmg_app = None;
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(fake.called("detach_dmg"));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_a_mount_point_outside_the_install_temp_folder() {
+    let mut fake = mac_fake();
+    fake.mount_outside = true;
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(!fake.called("copy_app"));
+    assert!(fake.called("detach_dmg"));
+}
+
+#[test]
+fn detaches_a_dmg_that_mounted_without_reporting_its_mount_point() {
+    let mut fake = mac_fake();
+    fake.mount_unreported = true;
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
+    assert!(!fake.called("copy_app"));
+    assert!(fake.calls().contains(&"detach_dmg dmg.Ab12".to_string()), "{:?}", fake.calls());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn installs_into_the_user_applications_folder_when_applications_is_not_writable() {
+    let mut fake = mac_fake();
+    // A file where the folder should be: nothing can be created inside it.
+    let blocked = fake.root.path().join("blocked");
+    fs::write(&blocked, b"").unwrap();
+    fake.app_dirs[0] = blocked;
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Ok(()));
+    assert!(fake.app_dirs[1].join("NovaPad.app/Contents/Info.plist").is_file());
+}
+
+#[test]
+fn replaces_an_installed_app_and_leaves_no_staging_folders() {
+    let fake = mac_fake();
+    write_file(&fake.app_dirs[0].join("NovaPad.app/Contents/old.txt"), b"old");
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Ok(()));
+    assert_eq!(entries(&fake.app_dirs[0]), vec!["NovaPad.app"]);
+    assert!(!fake.app_dirs[0].join("NovaPad.app/Contents/old.txt").exists());
+    assert!(fake.app_dirs[0].join("NovaPad.app/Contents/Info.plist").is_file());
+}
+
+#[test]
+fn refuses_a_pkg_before_downloading() {
+    let fake = Fake::new(format!("version: 1.0.0\nfiles:\n  - url: NovaPad.pkg\n    sha512: {}\n", sha512_b64(b"x")));
+    let (result, _) = install_on(&fake, mac_product(Some(TEAM_ID)), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Unsupported(_))), "{result:?}");
+    assert!(!fake.called("download"));
+}
+
+#[test]
+fn refuses_a_mac_product_without_team_id_before_any_download() {
+    let fake = mac_fake();
+    let (result, _) = install_on(&fake, mac_product(None), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("Team ID")), "{result:?}");
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn refuses_a_windows_product_without_publisher_before_any_download() {
+    let fake = nsis_fake();
+    let product = windows_product(ManifestFormat::Yaml, Some(ExeInstaller::Nsis), None, None);
+    let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("publisher")), "{result:?}");
+    assert!(fake.calls().is_empty());
+}
+
+// ---- Real Authenticode check (Windows only, no installer needed) ----
+
+#[cfg(windows)]
+#[test]
+fn real_authenticode_check_refuses_an_unsigned_file() {
+    let (_dir, path) = file_with(b"not a signed program");
+    let result = RealSystem.verify_authenticode(&path, PUBLISHER);
+    assert!(result.is_err(), "{result:?}");
+}
