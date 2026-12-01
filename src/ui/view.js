@@ -293,12 +293,14 @@ function versionText(version) {
 
 // checking: installed apps and latest versions are still being looked up after
 // first paint; until then the page shows the cached state. checkedAt: when the
-// last lookup finished.
-function renderDownloads({ snapshot, versions, installed = {}, installs = {}, checking = false, checkedAt = null }) {
+// last lookup finished. checkFailed: that lookup, or part of it, failed.
+function renderDownloads({ snapshot, versions, installed = {}, installs = {}, checking = false, checkedAt = null, checkFailed = false }) {
   const released = snapshot.products.filter(isReleased);
   const running = released.filter((p) => isInProgress(own(installs, p.slug)));
   const updates = new Set(findUpdates(released, versions, installed));
   const pending = released.filter((p) => updates.has(p.slug) && !isInProgress(own(installs, p.slug)));
+  // A just-finished update waits for detection to look again; it cannot be started.
+  const startable = pending.filter((p) => own(installs, p.slug)?.state !== "done");
   const current = snapshot.products.filter((p) => own(installed, p.slug) && !updates.has(p.slug));
 
   let title = "All apps up to date";
@@ -306,8 +308,8 @@ function renderDownloads({ snapshot, versions, installed = {}, installs = {}, ch
   const activeChip = running.length ? `<span class="dl-chip">${plural(running.length, "active download")}</span>` : "";
   let checked = "";
   if (checking) checked = " Checking for updates…";
-  else if (checkedAt) checked = ` Last checked <span class="mono">${clock(checkedAt)}</span>`;
-  const updateAll = pending.length
+  else if (checkedAt) checked = ` ${checkFailed ? "Last check failed" : "Last checked"} <span class="mono">${clock(checkedAt)}</span>`;
+  const updateAll = startable.length
     ? `<button class="btn btn-primary" type="button" data-action="update-all">Update All</button>`
     : "";
   const summary =
@@ -348,7 +350,7 @@ function renderDownloads({ snapshot, versions, installed = {}, installs = {}, ch
     })
     .join("");
   const pendingSection =
-    `<section class="app-section" data-section="pending">${sectionHead("02", "Updates", "Pending Updates", `${pending.length} ready`)}` +
+    `<section class="app-section" data-section="pending">${sectionHead("02", "Updates", "Pending Updates", `${startable.length} ready`)}` +
     (pendingCards ? `<div class="dl-grid">${pendingCards}</div>` : `<div class="empty-state">Every installed app is up to date.</div>`) +
     `</section>`;
 

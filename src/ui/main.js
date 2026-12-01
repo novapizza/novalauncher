@@ -24,6 +24,7 @@ let installed = loadInstalledCache(storage);
 // paint; until it ends the Downloads & Updates page says it is checking.
 let checking = true;
 let checkedAt = null;
+let checkFailed = false;
 // Nothing is listened to or asked of the shell until Install is pressed.
 const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
 
@@ -52,6 +53,7 @@ function render() {
     platform,
     checking,
     checkedAt,
+    checkFailed,
     themeChoice: readThemeChoice(storage),
   });
   const updates = findUpdates(catalog.products, versions, installed).length;
@@ -145,14 +147,17 @@ async function fetchText(url) {
   return readCappedText(response, MAX_MANIFEST_BYTES);
 }
 
+// Resolves true when every latest version could be read.
 async function refreshLater() {
-  if (!platform) return;
+  if (!platform) return true;
   const { versions: fresh, failed } = await refreshVersions(catalog.products, { platform, fetchText });
   if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));
-  if (Object.keys(fresh).length === 0) return;
-  versions = { ...versions, ...fresh };
-  saveVersionCache(storage, versions);
-  render();
+  if (Object.keys(fresh).length > 0) {
+    versions = { ...versions, ...fresh };
+    saveVersionCache(storage, versions);
+    render();
+  }
+  return failed.length === 0;
 }
 
 // Installed apps are looked up after first paint (the cached result is in the
@@ -169,8 +174,15 @@ const detectLater = oneAtATime(async () => {
   render();
 });
 
+// Resolves true when the lookup succeeded.
 function detectSoon() {
-  return detectLater().catch((error) => console.error("novalauncher: installed app detection failed", error));
+  return detectLater().then(
+    () => true,
+    (error) => {
+      console.error("novalauncher: installed app detection failed", error);
+      return false;
+    },
+  );
 }
 
 render();
@@ -182,9 +194,13 @@ requestAnimationFrame(() =>
     idle(() => {
       Promise.all([
         detectSoon(),
-        refreshLater().catch((error) => console.error("novalauncher: version refresh failed", error)),
-      ]).then(() => {
+        refreshLater().catch((error) => {
+          console.error("novalauncher: version refresh failed", error);
+          return false;
+        }),
+      ]).then((results) => {
         checking = false;
+        checkFailed = results.includes(false);
         checkedAt = new Date();
         render();
       });

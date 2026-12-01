@@ -412,7 +412,8 @@ same catalog, installed-app lookup and install engine as the cards:
 
 - **Summary.** How many updates are available (also shown as a badge on the
   sidebar item), how many installs or updates are running, and when the last
-  check finished. Until the first lookup of installed apps and latest
+  check finished ("Last check failed" when detection or a manifest read
+  failed). Until the first lookup of installed apps and latest
   versions after start has ended, it says "Checking for updates…" and shows
   the cached state. **Update All** starts an update of every out-of-date app
   that is not already updating.
