@@ -437,10 +437,12 @@ shown: neither novasuite nor the install engine provides them.
 (NOV-096). It is **off by default**; the choice is saved in `localStorage`
 (`novalauncher.autoUpdate`) like the theme.
 
-- **When it runs.** Never before first paint. After start, once the first
-  lookup of installed apps and latest versions has ended, and only if the
-  lookup of installed apps succeeded (a stale cached list is never acted on).
-  Turning the switch on after that starts the updates at once.
+- **When it runs.** Never before first paint, and never before the first
+  lookup of installed apps and latest versions after start has ended. From
+  then on, after every lookup of installed apps that succeeds (at start, and
+  each time the window gets focus or becomes visible), and when the switch is
+  turned on. Nothing starts while no lookup has succeeded yet, so a stale
+  cached list is never acted on.
 - **What it updates.** Every installed app that the Update button would
   offer to update (the same `isNewerVersion` comparison). Each one runs the
   same install engine as **Update**, with the same hash and signature

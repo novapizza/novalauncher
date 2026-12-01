@@ -15,6 +15,31 @@ export function saveAutoUpdate(storage, on) {
   else storage.removeItem(AUTO_UPDATE_KEY);
 }
 
+// When background updates may start: never before the startup check (installed
+// apps and latest versions after first paint) has ended, and never before a
+// lookup of installed apps has succeeded, so a stale cached list is not acted
+// on. From then on, after every successful lookup and when the switch changes.
+// start: runs startAutoUpdates with the current state.
+export function createAutoUpdateTrigger(start) {
+  let detected = false;
+  let checked = false;
+  const maybeStart = () => {
+    if (detected && checked) start();
+  };
+  return {
+    detectionEnded(ok) {
+      if (!ok) return;
+      detected = true;
+      maybeStart();
+    },
+    checkEnded() {
+      checked = true;
+      maybeStart();
+    },
+    settingChanged: maybeStart,
+  };
+}
+
 // Starts an update of each out-of-date app the engine has no state for: one
 // that is running, just finished or failed is left alone, so a failure is not
 // retried in a loop (the card's Retry button is there for that).

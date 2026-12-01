@@ -7,7 +7,7 @@ import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
-import { readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
+import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -130,11 +130,8 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// Background updates (Settings > Auto-update) start only once the lookup of
-// installed apps has succeeded, so they never run on a stale cached list.
-let detected = false;
-function autoUpdate() {
-  if (!detected) return;
+// Background updates (Settings > Auto-update): see createAutoUpdateTrigger for when.
+const autoUpdate = createAutoUpdateTrigger(() =>
   startAutoUpdates({
     enabled: readAutoUpdate(storage),
     products: catalog.products,
@@ -142,13 +139,13 @@ function autoUpdate() {
     installed,
     installs: installer.states(),
     install: installer.install,
-  });
-}
+  }),
+);
 
 main.addEventListener("change", (event) => {
   if (event.target.name === "auto-update") {
     saveAutoUpdate(storage, event.target.checked);
-    return autoUpdate();
+    return autoUpdate.settingChanged();
   }
   if (event.target.name !== "theme") return;
   applyThemeChoice(event.target.value, {
@@ -195,15 +192,21 @@ const detectLater = oneAtATime(async () => {
   render();
 });
 
-// Resolves true when the lookup succeeded.
+// Resolves true when the lookup succeeded. Each lookup, at start, on focus or
+// when the window becomes visible, may start background updates.
 function detectSoon() {
-  return detectLater().then(
-    () => true,
-    (error) => {
-      console.error("novalauncher: installed app detection failed", error);
-      return false;
-    },
-  );
+  return detectLater()
+    .then(
+      () => true,
+      (error) => {
+        console.error("novalauncher: installed app detection failed", error);
+        return false;
+      },
+    )
+    .then((ok) => {
+      autoUpdate.detectionEnded(ok);
+      return ok;
+    });
 }
 
 render();
@@ -224,8 +227,7 @@ requestAnimationFrame(() =>
         checkFailed = results.includes(false);
         checkedAt = new Date();
         render();
-        detected = results[0];
-        autoUpdate();
+        autoUpdate.checkEnded();
       });
     });
     window.addEventListener("focus", detectSoon);
