@@ -60,7 +60,12 @@
 //! download timeout closes it.
 //!
 //! **Command** `release_notes` (`{ productId }`, NOV-103) resolves to
-//! `{ version, notes }` (see [`ReleaseNotes`]).
+//! `{ version, notes, changelog }` (see [`ReleaseNotes`]). `changelog`
+//! (NOV-109, [`release_notes_payload`]) is the body of the GitHub release
+//! that `notes` links to, looked up by `v` + version then the bare version;
+//! `null` when the notes are no such link or the release cannot be read
+//! (not found, private repo, rate limit, timeout). Untrusted markdown: the
+//! UI must never render it as HTML.
 //!
 //! # Security rules
 //!
@@ -88,10 +93,12 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use reqwest::Url;
 
+mod github;
 mod system;
 #[cfg(test)]
 mod tests;
 
+pub use github::release_notes_payload;
 pub use system::RealSystem;
 
 /// Name of the progress event sent to the UI (see the module docs).
@@ -558,6 +565,8 @@ pub struct Asset {
 pub trait System {
     /// GET over HTTPS; fails above `max_bytes`.
     fn fetch_text(&self, url: &Url, max_bytes: u64) -> Result<String, String>;
+    /// GET of a GitHub REST API URL over HTTPS; `Ok(None)` on HTTP 404.
+    fn fetch_github(&self, url: &Url, max_bytes: u64) -> Result<Option<String>, String>;
     /// GET over HTTPS into the new file `dest`; fails above `max_bytes`.
     /// Calls `progress(0, total)` once the response starts, then
     /// `progress(done, total)` as bytes arrive; `total` is `None` when the

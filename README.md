@@ -475,6 +475,18 @@ same catalog, installed-app lookup and install engine as the cards:
   when the changelog is first opened, so start and first paint are not
   touched. The panel says when the release has no notes, or why they could
   not be read; a failed read is tried again the next time it is opened.
+  When the notes are a link to a GitHub release page
+  (`https://github.com/<owner>/<repo>/releases/tag/<tag>`, as NovaProxy and
+  NovaQuire write them), the engine also reads that repo's release for the
+  new version from the GitHub API (tag `v` + version, then the bare version;
+  the bare version first when the link uses it), without a token and with an
+  8-second limit. The panel then shows the release's text instead of the
+  link: headings, bullet points, bold and inline code are kept; everything
+  else, HTML included, is shown as text, and links show their text only
+  (the launcher opens no links). Long text wraps and scrolls inside the
+  card. When the release is not found (also a private repo), GitHub's rate
+  limit is hit, the request times out or fails, or the release has no text,
+  the panel shows the link as before.
 - **Installed & Up-to-Date.** The other installed apps, with their version.
   An app whose installed version and latest version were both read by the
   last check says "Checked … ago", and the section counts those apps as
