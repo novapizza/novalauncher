@@ -2,7 +2,7 @@
 // bundled novasuite snapshot and cached versions are painted first, with no
 // network on that path; versions are refreshed only after first paint.
 import catalog from "./catalog.data.js";
-import { renderView } from "./view.js";
+import { findUpdates, renderView } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
@@ -14,11 +14,17 @@ const listen = window.__TAURI__?.event.listen ?? (async () => () => {});
 const main = document.getElementById("main");
 const search = document.getElementById("search");
 const toast = document.getElementById("toast");
+const updateCount = document.getElementById("update-count");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "" };
 const platform = platformFromUserAgent(navigator.userAgent); // Launch needs this OS's launch id.
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
+// The first lookup of installed apps and latest versions runs after first
+// paint; until it ends the Downloads & Updates page says it is checking.
+let checking = true;
+let checkedAt = null;
+let checkFailed = false;
 // Nothing is listened to or asked of the shell until Install is pressed.
 const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
 
@@ -45,8 +51,14 @@ function render() {
     installed,
     installs: installer.states(),
     platform,
+    checking,
+    checkedAt,
+    checkFailed,
     themeChoice: readThemeChoice(storage),
   });
+  const updates = findUpdates(catalog.products, versions, installed).length;
+  updateCount.textContent = String(updates);
+  updateCount.hidden = updates === 0;
   for (const item of document.querySelectorAll(".nav-item")) {
     if (item.dataset.view === state.view) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -79,6 +91,15 @@ document.addEventListener("click", (event) => {
   // same engine, checks and card states.
   if (target.dataset.action === "install" || target.dataset.action === "update") {
     return installer.install(target.dataset.slug, { update: target.dataset.action === "update" });
+  }
+  // One engine run per out-of-date app; the engine skips an app already
+  // running, and an app just updated waits for detection to look again.
+  if (target.dataset.action === "update-all") {
+    const installs = installer.states();
+    for (const slug of findUpdates(catalog.products, versions, installed)) {
+      if (installs[slug]?.state !== "done") installer.install(slug, { update: true });
+    }
+    return;
   }
   if (target.dataset.action === "launch") {
     invoke("launch_product", { productId: target.dataset.slug }).catch((error) => {
@@ -126,14 +147,17 @@ async function fetchText(url) {
   return readCappedText(response, MAX_MANIFEST_BYTES);
 }
 
+// Resolves true when every latest version could be read.
 async function refreshLater() {
-  if (!platform) return;
+  if (!platform) return true;
   const { versions: fresh, failed } = await refreshVersions(catalog.products, { platform, fetchText });
   if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));
-  if (Object.keys(fresh).length === 0) return;
-  versions = { ...versions, ...fresh };
-  saveVersionCache(storage, versions);
-  render();
+  if (Object.keys(fresh).length > 0) {
+    versions = { ...versions, ...fresh };
+    saveVersionCache(storage, versions);
+    render();
+  }
+  return failed.length === 0;
 }
 
 // Installed apps are looked up after first paint (the cached result is in the
@@ -150,8 +174,15 @@ const detectLater = oneAtATime(async () => {
   render();
 });
 
+// Resolves true when the lookup succeeded.
 function detectSoon() {
-  detectLater().catch((error) => console.error("novalauncher: installed app detection failed", error));
+  return detectLater().then(
+    () => true,
+    (error) => {
+      console.error("novalauncher: installed app detection failed", error);
+      return false;
+    },
+  );
 }
 
 render();
@@ -161,8 +192,18 @@ requestAnimationFrame(() =>
     invoke("first_paint").catch((error) => console.error("novalauncher: first_paint failed", error));
     const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 200));
     idle(() => {
-      detectSoon();
-      refreshLater().catch((error) => console.error("novalauncher: version refresh failed", error));
+      Promise.all([
+        detectSoon(),
+        refreshLater().catch((error) => {
+          console.error("novalauncher: version refresh failed", error);
+          return false;
+        }),
+      ]).then((results) => {
+        checking = false;
+        checkFailed = results.includes(false);
+        checkedAt = new Date();
+        render();
+      });
     });
     window.addEventListener("focus", detectSoon);
     document.addEventListener("visibilitychange", () => {
