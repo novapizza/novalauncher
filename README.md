@@ -445,8 +445,12 @@ same catalog, installed-app lookup and install engine as the cards:
     from the bytes left and the speed over the last second. No time left is
     shown while the speed or size is unknown;
   - **Bandwidth** in the section head: the speeds of all running downloads
-    added up ("Bandwidth: 4.8 MB/s"). Until a speed is known, the head counts
-    the running installs instead;
+    added up ("Bandwidth: 4.8 MB/s"). It shows "Bandwidth: --" while no
+    download has a speed yet: nothing is downloading, every download is
+    paused, or the first second of a download has not passed. The figure
+    comes only from the install engine's own download speed; the launcher
+    runs no speed test and contacts no third party for it (NOV-108, on the
+    advice of NOV-105), so it adds no traffic and nothing to first paint;
   - the platform the download is for ("Windows" or "macOS", the OS the
     launcher runs on) and a speed graph of the last twelve speeds, drawn
     once two are known;

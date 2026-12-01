@@ -390,10 +390,11 @@ function activeRow(p, install, latest, platform) {
   );
 }
 
-// "Bandwidth: 4.8 MB/s": the speeds of the running downloads, once one is known.
+// "Bandwidth: 4.8 MB/s": the speeds the engine reports for the running downloads
+// added up (no speed test is run), or "Bandwidth: --" while none is known.
 function bandwidth(installs) {
   const speeds = installs.filter((i) => i.state === "downloading" && Number.isFinite(i.bytesPerSecond)).map((i) => i.bytesPerSecond);
-  return speeds.length ? `Bandwidth: ${speedText(speeds.reduce((a, b) => a + b, 0))}` : "";
+  return `Bandwidth: ${speeds.length ? speedText(speeds.reduce((a, b) => a + b, 0)) : "--"}`;
 }
 
 // View Changelog and, while open, the release notes from changelog.js.
@@ -475,9 +476,8 @@ function renderDownloads({
     `<p class="muted">Keep your Nova Suite tools sharp.${checked}</p></div>${autoUpdateSwitch(autoUpdate)}${updateAll}</section>`;
 
   const activeRows = running.map((p) => activeRow(p, installs[p.slug], own(versions, p.slug), platform)).join("");
-  const activeCount = bandwidth(running.map((p) => installs[p.slug])) || `${running.length} running`;
   const active =
-    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", activeCount)}` +
+    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", bandwidth(running.map((p) => installs[p.slug])))}` +
     (activeRows ? `<div class="dl-list">${activeRows}</div>` : `<div class="empty-state">Nothing is downloading.</div>`) +
     `</section>`;
 
