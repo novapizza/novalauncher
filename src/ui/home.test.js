@@ -96,7 +96,7 @@ test("home: a failed release notes read says why and offers the product page", (
   const finder = note(home({ changelogs: { novafinder: { open: false, state: "error", message: "novafinder has no windows release" } } }), "novafinder");
 
   assert.match(finder, /role="alert">Could not read the release notes: novafinder has no windows release</);
-  assert.match(finder, /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="novafinder">Open NovaFinder page<\/button>/);
+  assert.match(finder, /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="novafinder"><svg class="icon" data-icon="external"[^>]*>.*?<\/svg>Open NovaFinder page<\/button>/);
 });
 
 test("home: a hostile release text cannot inject markup", () => {
@@ -138,7 +138,7 @@ test("home: the Nova Cirrus card shows the coming-soon product from the catalog"
 // The launcher has no way to send a subscription: Notify Me opens the
 // product's novasuite page instead of promising a notification.
 test("home: Notify Me opens the Nova Cirrus page", () => {
-  assert.match(cirrus(home()), /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="cirrus"[^>]*>Notify Me<\/button>/);
+  assert.match(cirrus(home()), /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify Me<\/button>/);
 });
 
 test("home: the Nova Cirrus card is left out when the catalog has no Nova Cirrus", () => {
@@ -174,7 +174,7 @@ test("home: Quick Launch shows each installed app as a launch card", () => {
   assert.match(pad, /<span class="home-version mono">v1\.9\.2<\/span>/);
   assert.match(pad, /<h3>NovaPad<\/h3>/);
   assert.match(pad, /The editor\. A fast, modern text and code editor with live previews\./);
-  assert.match(pad, /<button class="btn btn-secondary" type="button" data-action="launch" data-slug="novapad">Launch<\/button>/);
+  assert.match(pad, /<button class="btn btn-secondary" type="button" data-action="launch" data-slug="novapad"><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch<\/button>/);
   assert.doesNotMatch(row, /can&#39;t be detected|can't be detected|no launch data/);
 });
 
@@ -189,7 +189,7 @@ test("home: Quick Launch says so when no installed app was found", () => {
   const row = quickLaunch(home({ platform: "windows", checking: false, installed: {} }));
 
   assert.match(row, /<div class="empty-state">No installed Nova apps were found on this computer\. /);
-  assert.match(row, /<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps<\/button>/);
+  assert.match(row, /<button class="btn btn-secondary" type="button" data-nav="apps"><svg class="icon" data-icon="grid"[^>]*>.*?<\/svg>Browse all apps<\/button>/);
   assert.doesNotMatch(row, /home-launch/);
 });
 
@@ -201,7 +201,11 @@ test("home: Quick Launch says it is looking while the first detection runs", () 
 
 // Hero (design code.html:32, :46).
 test("home: the hero offers Star on GitHub", () => {
-  assert.match(home(), /<div class="hero-actions">[\s\S]*<button class="btn btn-secondary" type="button" data-action="open-github">Star on GitHub<\/button>/);
+  assert.match(home(), /<div class="hero-actions">[\s\S]*<button class="btn btn-secondary" type="button" data-action="open-github"><svg class="icon" data-icon="star"[^>]*>.*?<\/svg>Star on GitHub<\/button>/);
+});
+
+test("NOV-135: the hero's Explore the apps shows the All Apps grid icon", () => {
+  assert.match(home(), /<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps"><svg class="icon" data-icon="grid"[^>]*>.*?<\/svg>Explore the apps<\/button>/);
 });
 
 test("home: the hero shows the 100% open source figure", () => {

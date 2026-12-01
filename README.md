@@ -90,6 +90,18 @@ a test checks the copy still matches). The desktop icons in `src-tauri/icons`
 generated from it with `cargo tauri icon` (tauri-cli 2.12.6); only that
 desktop set is kept and listed in `bundle.icon`.
 
+## Button icons
+
+The buttons and the sidebar show icons from a small inline SVG set,
+`src/ui/icons.js` (NOV-135). They follow novasuite's lucide icons: a 24px
+grid, a 1.6 stroke with round caps and joins, no fill, and the button's own
+text colour, so they follow the dark and light theme. They are 18px in
+buttons (as in the Stitch design) and 20px in the sidebar. The markup is
+part of the page itself (the sidebar's copy is in `index.html`, and a test
+checks it matches the set), so nothing is fetched and the icons are in the
+first frame. Buttons that only report a state (Installing…, Updating…,
+Queued, Updating All…, Coming soon) have no icon.
+
 ## Measuring startup time
 
 ```sh

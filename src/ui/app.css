@@ -113,6 +113,15 @@ svg {
   flex: none;
 }
 
+/* Button and navigation icons (icons.js): novasuite's lucide style, in the text colour. */
+.icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -202,14 +211,10 @@ svg {
   cursor: pointer;
 }
 
+/* Stroke and colour from .icon (icons.js), 20px as in the Stitch design's sidebar. */
 .nav-item svg {
   width: 20px;
   height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .nav-item:hover {
@@ -593,11 +598,21 @@ main > * + * {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
   padding: 0.35rem 1rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-weight: 500;
   cursor: pointer;
+}
+
+/* 18px as in the Stitch design and novasuite; shorter than the 20px line, so no button grows. */
+.btn .icon {
+  width: 18px;
+  height: 18px;
 }
 
 .btn-primary {
