@@ -271,10 +271,66 @@ function footer() {
   return `<footer class="app-footer"><span>© 2026 Nova Suite · Open source · More tools at coding4pizza.com</span><span class="accent mono">Made by NOVAPIZZA</span></footer>`;
 }
 
-function renderHome({ snapshot }) {
-  const { products } = snapshot;
+// The two products the Home design's What's New card names (NOV-113).
+export const WHATS_NEW = ["novafinder", "novaproxy"];
+
+// The coming-soon product the Home design shows a preview card for.
+const COMING_SOON = "cirrus";
+
+// What's New: each product with its badge, latest version and description.
+function whatsNewCard(products, versions) {
+  const items = products
+    .map((p) => {
+      const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
+      const latest = own(versions, p.slug);
+      const version = latest ? `<span class="home-version mono">v${esc(latest)}</span>` : "";
+      return (
+        `<div class="home-release" data-slug="${esc(p.slug)}"><div class="home-release-top"><strong>${esc(p.name)}</strong>${badge}${version}</div>` +
+        `<p class="muted">${esc(p.blurb)} ${esc(p.short)}</p></div>`
+      );
+    })
+    .join("");
+  return (
+    `<aside class="home-news" aria-labelledby="home-news-title"><div class="home-news-head"><h2 id="home-news-title">What&#39;s New</h2>` +
+    `<span class="home-count">${plural(products.length, "Release")}</span></div>${items}</aside>`
+  );
+}
+
+// Latest Release Notes: the release notes of each What's New product, read
+// after Home is painted (changelog.js load); the product page when they cannot be read.
+function releaseNote(p, { groups, versions, changelogs, releases, now }) {
+  const changelog = own(changelogs, p.slug);
+  const version = changelog?.version ?? own(versions, p.slug);
+  const group = groups.find((g) => g.id === p.group);
+  const date = own(releases, p.slug)?.releaseDate;
+  const pageButton =
+    changelog?.state === "error"
+      ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}">Open ${esc(p.name)} page</button>`
+      : "";
+  return (
+    `<article class="home-note" data-slug="${esc(p.slug)}"><div class="home-note-head"><strong>${esc(p.name)}${version ? ` v${esc(version)}` : ""}</strong>` +
+    `${group ? `<span class="chip">${esc(group.title)}</span>` : ""}${date ? agoText("Released", new Date(date), now) : ""}</div>` +
+    `<div class="dl-changelog">${releaseNotesBody(changelog)}${pageButton}</div></article>`
+  );
+}
+
+// The Nova Cirrus preview. The launcher cannot send a subscription, so
+// Notify Me opens the product's novasuite page.
+function comingSoonCard(p, versions) {
+  const [statusText] = status(p, versions);
+  return (
+    `<aside class="home-cirrus" data-slug="${esc(p.slug)}"><div class="home-cirrus-head">${renderIcon(p)}<strong>${esc(p.name)}</strong>` +
+    `<span class="home-soon">Coming Soon</span></div><h3>${esc(p.blurb)}</h3><p class="muted">${esc(p.short)}</p>` +
+    `<div class="home-cirrus-foot"><span class="home-status">${esc(statusText)}</span>` +
+    `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">Notify Me</button></div></aside>`
+  );
+}
+
+function renderHome({ snapshot, versions = {}, changelogs = {}, releases = {}, now = new Date() }) {
+  const { products, groups } = snapshot;
   const ready = products.filter(isReleased).length;
-  const upcoming = products.filter((p) => !isReleased(p));
+  const featured = WHATS_NEW.map((slug) => products.find((p) => p.slug === slug)).filter(Boolean);
+  const cirrus = products.find((p) => p.slug === COMING_SOON && !isReleased(p));
   return (
     `<section class="home-grid"><div class="hero"><span class="chip mono">Open source · Cross-platform</span>` +
     `<h1>Small tools. <span class="accent">Rising stars.</span></h1>` +
@@ -282,15 +338,14 @@ function renderHome({ snapshot }) {
     `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">Explore the apps</button></div>` +
     `<div class="hero-stats"><div><strong>${products.length}</strong> <span>apps</span></div>` +
     `<div><strong>${ready}</strong> <span>ready to download</span></div></div></div>` +
-    `<aside class="panel"><h2>On the way</h2>` +
-    (upcoming.length
-      ? upcoming
-          .map((p) => `<div class="news-item"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.blurb)} ${esc(p.short)}</span></div>`)
-          .join("")
-      : `<p class="muted">Every app is released.</p>`) +
-    `</aside></section>` +
+    whatsNewCard(featured, versions) +
+    `</section>` +
     `<section class="app-section"><div class="section-head"><div><span class="eyebrow">01 / Installed</span><h2>Quick Launch</h2></div></div>` +
     `<div class="empty-state">Quick Launch lists installed apps, which can't be detected yet: ${esc(NO_LAUNCH_DATA)}.</div></section>` +
+    `<section class="app-section" data-section="home-releases"><div class="section-head"><div><span class="eyebrow">02 / Changelog &amp; Roadmap</span>` +
+    `<h2>Recently Updated &amp; News</h2></div></div><div class="home-split">` +
+    `<div class="home-notes"><h3>Latest Release Notes</h3>${featured.map((p) => releaseNote(p, { groups, versions, changelogs, releases, now })).join("")}</div>` +
+    `${cirrus ? comingSoonCard(cirrus, versions) : ""}</div></section>` +
     footer()
   );
 }
@@ -405,13 +460,19 @@ function changelogButton(slug, changelog) {
 function changelogPanel(changelog) {
   if (!changelog?.open) return "";
   const head = `<p class="dl-changelog-head">Release notes${changelog.version ? ` · v${esc(changelog.version)}` : ""}</p>`;
+  return `<div class="dl-changelog">${head}${releaseNotesBody(changelog)}</div>`;
+}
+
+// The release notes from changelog.js, also shown on Home (NOV-113); loading
+// until they are read.
+function releaseNotesBody(changelog) {
   let body = `<p class="muted">Loading release notes…</p>`;
-  if (changelog.state === "error") {
+  if (changelog?.state === "error") {
     body = `<p class="install-status error" role="alert">Could not read the release notes: ${esc(changelog.message)}</p>`;
-  } else if (changelog.state === "ready" && changelog.changelog) {
+  } else if (changelog?.state === "ready" && changelog.changelog) {
     // The GitHub release text (NOV-109): untrusted markdown, made safe by releaseBodyHtml.
     body = `<div class="dl-changelog-body">${releaseBodyHtml(changelog.changelog)}</div>`;
-  } else if (changelog.state === "ready") {
+  } else if (changelog?.state === "ready") {
     const points = (changelog.notes ?? "")
       .split(/\r?\n/)
       .map((line) => line.trim().replace(/^[-*•]\s+/, ""))
@@ -420,7 +481,7 @@ function changelogPanel(changelog) {
       ? `<ul>${points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>`
       : `<p class="muted">This release has no release notes.</p>`;
   }
-  return `<div class="dl-changelog">${head}${body}</div>`;
+  return body;
 }
 
 const autoUpdateSwitch = (on) =>
