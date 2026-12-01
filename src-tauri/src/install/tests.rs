@@ -14,6 +14,7 @@ use base64::Engine as _;
 use reqwest::Url;
 use sha2::Digest as _;
 
+use super::github::{github_changelog, release_tags};
 use super::system::{check_signer, check_signing_identity, parse_mount_point};
 use super::*;
 
@@ -146,6 +147,8 @@ struct Fake {
     mount_unreported: bool,
     app_signature: Result<(), String>,
     app_dirs: Vec<PathBuf>,
+    /// GitHub API answers by URL; a URL not listed answers HTTP 404.
+    github: Vec<(String, Result<Option<String>, String>)>,
     calls: RefCell<Vec<String>>,
     runs: RefCell<Vec<(PathBuf, Vec<OsString>)>>,
 }
@@ -176,6 +179,7 @@ impl Fake {
             mount_unreported: false,
             app_signature: Ok(()),
             app_dirs,
+            github: Vec::new(),
             calls: RefCell::new(Vec::new()),
             runs: RefCell::new(Vec::new()),
         }
@@ -224,6 +228,11 @@ impl System for Fake {
     fn fetch_text(&self, url: &Url, _max_bytes: u64) -> Result<String, String> {
         self.log(format!("fetch {url}"));
         self.manifest.clone()
+    }
+
+    fn fetch_github(&self, url: &Url, _max_bytes: u64) -> Result<Option<String>, String> {
+        self.log(format!("github {url}"));
+        self.github.iter().find(|(listed, _)| listed == url.as_str()).map_or(Ok(None), |(_, answer)| answer.clone())
     }
 
     fn download(
@@ -1324,6 +1333,155 @@ fn reports_release_notes_that_cannot_be_fetched() {
     let product = nsis_product();
     let result = release_notes(&[product], product.slug, Os::Windows, &fake);
     assert!(matches!(result, Err(InstallError::Download(ref message)) if message.contains("HTTP 404")), "{result:?}");
+}
+
+// ---- GitHub release changelog (NOV-109) ----
+
+#[test]
+fn looks_a_version_up_by_its_v_tag_first_then_the_bare_version() {
+    assert_eq!(release_tags("0.3.0", None), vec!["v0.3.0", "0.3.0"]);
+    assert_eq!(release_tags("0.3.0", Some("v0.3.0")), vec!["v0.3.0", "0.3.0"]);
+}
+
+/// A release link whose tag is the bare version says the repo tags that way.
+#[test]
+fn looks_a_version_up_by_its_bare_tag_first_when_the_release_link_uses_one() {
+    assert_eq!(release_tags("0.3.0", Some("0.3.0")), vec!["0.3.0", "v0.3.0"]);
+}
+
+#[test]
+fn looks_a_version_that_already_starts_with_v_up_by_that_tag_only() {
+    assert_eq!(release_tags("v0.3.0", None), vec!["v0.3.0"]);
+}
+
+/// The tag goes into an API URL path: anything but a plain version is refused.
+#[test]
+fn derives_no_tag_from_an_empty_or_odd_version() {
+    for version in ["", " ", "0.3.0/../x", "0.3.0?x", "0.3 .0", "%2e%2e"] {
+        assert_eq!(release_tags(version, None), Vec::<String>::new(), "{version:?}");
+    }
+}
+
+/// The `notes` NovaProxy and NovaQuire write: a link to their release page.
+const RELEASE_LINK: &str = "https://github.com/novapizza/novapdf/releases/tag/v0.3.0";
+const API_V_TAG: &str = "https://api.github.com/repos/novapizza/novapdf/releases/tags/v0.3.0";
+const API_BARE_TAG: &str = "https://api.github.com/repos/novapizza/novapdf/releases/tags/0.3.0";
+
+fn linked_notes(version: Option<&str>, notes: &str) -> ReleaseNotes {
+    ReleaseNotes { version: version.map(str::to_owned), notes: Some(notes.to_owned()) }
+}
+
+fn github_fake(answers: Vec<(&str, Result<Option<String>, String>)>) -> Fake {
+    let mut fake = Fake::new(String::new());
+    fake.github = answers.into_iter().map(|(url, answer)| (url.to_owned(), answer)).collect();
+    fake
+}
+
+fn release_json(body: &str) -> Result<Option<String>, String> {
+    Ok(Some(serde_json::json!({ "tag_name": "v0.3.0", "body": body }).to_string()))
+}
+
+#[test]
+fn reads_the_changelog_from_the_github_release_of_the_version_in_the_release_link_repo() {
+    let fake = github_fake(vec![(API_V_TAG, release_json("## Fixes\n- Faster open."))]);
+    assert_eq!(
+        github_changelog(&linked_notes(Some("0.3.0"), RELEASE_LINK), &fake).as_deref(),
+        Some("## Fixes\n- Faster open.")
+    );
+    assert_eq!(fake.calls(), vec![format!("github {API_V_TAG}")]);
+}
+
+#[test]
+fn tries_the_bare_version_tag_when_the_v_tag_is_not_found() {
+    let fake = github_fake(vec![(API_V_TAG, Ok(None)), (API_BARE_TAG, release_json("Bare tag notes."))]);
+    assert_eq!(
+        github_changelog(&linked_notes(Some("0.3.0"), RELEASE_LINK), &fake).as_deref(),
+        Some("Bare tag notes.")
+    );
+    assert_eq!(fake.calls(), vec![format!("github {API_V_TAG}"), format!("github {API_BARE_TAG}")]);
+}
+
+/// A private repo or a missing release answers 404: the UI keeps the link.
+#[test]
+fn has_no_changelog_when_no_tag_of_the_version_is_found() {
+    let fake = github_fake(vec![]);
+    assert_eq!(github_changelog(&linked_notes(Some("0.3.0"), RELEASE_LINK), &fake), None);
+    assert_eq!(fake.calls().len(), 2);
+}
+
+/// A rate limit (403/429), a timeout or a network error ends the lookup at
+/// once: a second request would fail the same way and only delay the link.
+#[test]
+fn has_no_changelog_and_stops_looking_when_github_cannot_be_read() {
+    for error in [
+        "HTTP status client error (403 Forbidden) for url (https://api.github.com/...)",
+        "HTTP status client error (429 Too Many Requests)",
+        "error sending request: operation timed out",
+    ] {
+        let fake = github_fake(vec![(API_V_TAG, Err(error.into())), (API_BARE_TAG, release_json("never read"))]);
+        assert_eq!(github_changelog(&linked_notes(Some("0.3.0"), RELEASE_LINK), &fake), None, "{error}");
+        assert_eq!(fake.calls(), vec![format!("github {API_V_TAG}")], "{error}");
+    }
+}
+
+/// The repo comes only from a release link the manifest gives; anything else
+/// asks GitHub nothing.
+#[test]
+fn asks_github_nothing_when_the_notes_are_not_a_github_release_link() {
+    for notes in [
+        "Faster search.",
+        "javascript:alert(1)",
+        "http://github.com/novapizza/novapdf/releases/tag/v0.3.0",
+        "https://github.com.evil.test/novapizza/novapdf/releases/tag/v0.3.0",
+        "https://evil.test/novapizza/novapdf/releases/tag/v0.3.0",
+        "https://github.com:8443/novapizza/novapdf/releases/tag/v0.3.0",
+        "https://user:pw@github.com/novapizza/novapdf/releases/tag/v0.3.0",
+        "https://github.com/novapizza/novapdf/releases/download/v0.3.0",
+        "https://github.com/novapizza/novapdf/releases/tag/v0.3.0/extra",
+        "https://github.com/novapizza/nova%20pdf/releases/tag/v0.3.0",
+        "https://github.com/novapizza/../releases/tag/v0.3.0",
+    ] {
+        let fake = github_fake(vec![]);
+        assert_eq!(github_changelog(&linked_notes(Some("0.3.0"), notes), &fake), None, "{notes}");
+        assert!(fake.calls().is_empty(), "{notes}: {:?}", fake.calls());
+    }
+}
+
+#[test]
+fn has_no_changelog_when_the_release_has_no_body_or_is_not_json() {
+    for answer in [
+        release_json(""),
+        release_json("  \n "),
+        Ok(Some(r#"{"tag_name":"v0.3.0","body":null}"#.into())),
+        Ok(Some(r#"{"tag_name":"v0.3.0"}"#.into())),
+        Ok(Some("<html>".into())),
+    ] {
+        let fake = github_fake(vec![(API_V_TAG, answer.clone())]);
+        assert_eq!(github_changelog(&linked_notes(Some("0.3.0"), RELEASE_LINK), &fake), None, "{answer:?}");
+    }
+}
+
+#[test]
+fn release_notes_payload_adds_the_github_changelog_or_null() {
+    let notes = linked_notes(Some("0.3.0"), RELEASE_LINK);
+    let found = github_fake(vec![(API_V_TAG, release_json("- Faster open."))]);
+    assert_eq!(
+        release_notes_payload(&notes, &found),
+        serde_json::json!({"version": "0.3.0", "notes": RELEASE_LINK, "changelog": "- Faster open."})
+    );
+    let rate_limited = github_fake(vec![(API_V_TAG, Err("HTTP status client error (403 Forbidden)".into()))]);
+    assert_eq!(
+        release_notes_payload(&notes, &rate_limited),
+        serde_json::json!({"version": "0.3.0", "notes": RELEASE_LINK, "changelog": null})
+    );
+}
+
+#[test]
+fn asks_github_nothing_without_a_version_or_notes() {
+    let fake = github_fake(vec![]);
+    assert_eq!(github_changelog(&linked_notes(None, RELEASE_LINK), &fake), None);
+    assert_eq!(github_changelog(&ReleaseNotes { version: Some("0.3.0".into()), notes: None }, &fake), None);
+    assert!(fake.calls().is_empty());
 }
 
 #[test]
