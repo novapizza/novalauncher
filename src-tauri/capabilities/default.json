@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Lets the main window follow install progress: the engine's install-progress events (NOV-133). Without it Tauri refuses plugin:event|listen and the Downloads page never sees progress or speed. The app's own commands need no permission.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
