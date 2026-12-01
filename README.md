@@ -200,8 +200,9 @@ is in `src-tauri/src/install/` (NOV-071).
 
 - **Checks.** The download must match the sha512 or sha256 hash in the
   release manifest. On Windows, the installer (or the `.exe` inside a zip)
-  must also carry a trusted Authenticode signature from the expected
-  publisher. On macOS, the app must pass `codesign`, Gatekeeper (`spctl`)
+  must also carry a trusted Authenticode signature whose signer is exactly
+  one of the app's accepted publisher names (case included). On macOS, the
+  app must pass `codesign`, Gatekeeper (`spctl`)
   and have the expected Team ID and bundle id.
 - **Where apps go on Windows.** `.exe` (NSIS) installers run with `/S` and
   `.msi` installers with `msiexec /qn`; each installer puts the app in its
@@ -238,32 +239,39 @@ is in `src-tauri/src/install/` (NOV-071).
 
 ### Pinned signers and current gaps
 
-The expected Windows Authenticode publisher and macOS Team ID of each app
-are compiled into `PRODUCTS` in `src-tauri/src/install/mod.rs`. They are
+The accepted Windows Authenticode publishers and the macOS Team ID of each
+app are compiled into `PRODUCTS` in `src-tauri/src/install/mod.rs`. They are
 never guessed. The build configs of the Nova apps read them from CI secrets
 (`AZURE_PUBLISHER_NAME`, `APPLE_TEAM_ID`), and novasuite does not list them,
 so the values pinned are the ones a file on the development machine shows
-(NOV-076, NOV-079) and the CI secret values the owner supplied (NOV-082):
+(NOV-076, NOV-079), the CI secret values the owner supplied (NOV-082) and
+the signer of a real Lumia update (NOV-098):
 
-| App | Windows publisher | Read from |
+| App | Accepted Windows publishers | Read from |
 |---|---|---|
-| Lumia | `CreativeForce inc` | leaf certificate of `lumia/release/Lumia Setup 1.1.4.exe` |
+| Lumia | `Creativeforce.io, Inc.` or `CreativeForce inc` | leaf certificate of the Lumia v3.0.2 update (`Creativeforce.io, Inc.`) and of `lumia/release/Lumia Setup 1.1.4.exe` (`CreativeForce inc`) |
 | NovaKey | `Creativeforce.io, Inc.` | leaf certificate of `novakey/build/NovaKey.exe` (the file its release zips) |
-| NovaPad | `CreativeForce inc` | `publisherName: CN=CreativeForce inc` in `notepadandmore/dist/win-unpacked/resources/app-update.yml`, which electron-builder copies from `AZURE_PUBLISHER_NAME` |
-| nmtr, NovaProxy, NovaQuire | `CreativeForce inc` | the `AZURE_PUBLISHER_NAME` secret (`CN=CreativeForce Inc`), written the way the certificate spells it (see below) |
-| NovaGitX | `CreativeForce inc` | the same secret: its Windows build signs through electron-builder `azureSignOptions` since novapizza/novagitx#19 (`electron-builder.cjs:96-102`); `CSC_LINK` is for its macOS job only |
+| NovaPad | `Creativeforce.io, Inc.` or `CreativeForce inc` | `publisherName: CN=CreativeForce inc` in `notepadandmore/dist/win-unpacked/resources/app-update.yml`, which electron-builder copies from `AZURE_PUBLISHER_NAME`; plus the newer name of the same Azure certificate (see below) |
+| nmtr, NovaProxy, NovaQuire | `Creativeforce.io, Inc.` or `CreativeForce inc` | the `AZURE_PUBLISHER_NAME` secret (`CN=CreativeForce Inc`), written the way the certificate spells it, plus its newer name (see below) |
+| NovaGitX | `Creativeforce.io, Inc.` or `CreativeForce inc` | the same secret: its Windows build signs through electron-builder `azureSignOptions` since novapizza/novagitx#19 (`electron-builder.cjs:96-102`); `CSC_LINK` is for its macOS job only |
 
-The value is the common name of the signing certificate, which is what
-Windows shows as the signer. The check compares it exactly, case included,
-and without the `CN=` that the secret starts with. The certificate on
-Lumia's signed build reads `CreativeForce inc` (lower-case "inc"), and
-NovaPad's recorded secret agrees, so that spelling is pinned. nmtr signs
+Each value is a common name of the signing certificate, which is what
+Windows shows as the signer. The check accepts the signer only if it equals
+one of the app's listed names exactly: case included, no part of a name,
+no prefix, and without the `CN=` that the secret starts with. Any other
+signer aborts the install and deletes the download, as before. The
+certificate on Lumia's signed 1.1.4 build reads `CreativeForce inc`
+(lower-case "inc"), and NovaPad's recorded secret agrees. The Lumia v3.0.2
+update is signed as `Creativeforce.io, Inc.` and was refused while only the
+first name was pinned, so every app signed through the Azure account now
+accepts both names. nmtr signs
 through electron-builder's Azure Trusted Signing, as Lumia and NovaPad do.
 NovaProxy and NovaQuire sign through the same Azure account and
-certificate profile secrets. Lumia and NovaKey use two different
-certificates. For NovaPad no signed build was found (the `NovaPad.exe` next
-to that `app-update.yml` is unsigned). The pinned name is the one NovaPad's
-own updater checks its releases against.
+certificate profile secrets. Lumia's 1.1.4 build and NovaKey use two
+different certificates; NovaKey keeps its single name. For NovaPad no signed
+build was found (the `NovaPad.exe` next to that `app-update.yml` is
+unsigned). `CreativeForce inc` is the name NovaPad's own updater checks its
+releases against.
 
 Every macOS app except the appcast ones is pinned to the Team ID
 `Y5K3N5Y6PY`: the `APPLE_TEAM_ID` secret that all their release workflows
