@@ -700,13 +700,14 @@ fn table_entry(slug: &str) -> &'static Product {
     PRODUCTS.iter().find(|product| product.slug == slug).unwrap_or_else(|| panic!("{slug} is not in PRODUCTS"))
 }
 
-/// nmtr builds with electron-builder's `azureSignOptions`, like Lumia and
-/// NovaPad; NovaProxy and NovaQuire sign through the same Azure Trusted
-/// Signing account and certificate profile secrets (NOV-082).
+/// nmtr and NovaGitX build with electron-builder's `azureSignOptions`, like
+/// Lumia and NovaPad; NovaProxy and NovaQuire sign through the same Azure
+/// Trusted Signing account and certificate profile secrets (NOV-082,
+/// NOV-090).
 #[test]
-fn plans_a_windows_install_checking_the_azure_signer_for_nmtr_novaproxy_and_novaquire() {
+fn plans_a_windows_install_checking_the_azure_signer_for_nmtr_novaproxy_novaquire_and_novagitx() {
     let mut failures = Vec::new();
-    for slug in ["nmtr", "novaproxy", "novapdf"] {
+    for slug in ["nmtr", "novaproxy", "novapdf", "novagitx"] {
         let product = table_entry(slug);
         match plan(product, Os::Windows) {
             Ok((manifest_url, format, Target::Windows { publisher, .. })) => {

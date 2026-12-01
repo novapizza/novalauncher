@@ -335,15 +335,16 @@ const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
 ///   (novaproxy `.github/workflows/release.yml:107-138`) and NovaQuire
 ///   (novapdf `.github/workflows/release.yml:156-198`) sign with the same
 ///   Azure account and certificate profile secrets.
+/// - NovaGitX publisher (NOV-090): its `win` build signs through
+///   electron-builder `azureSignOptions`, `publisherName` from
+///   `AZURE_PUBLISHER_NAME` (novagitx `electron-builder.cjs:21-31, 96-102`,
+///   novapizza/novagitx#19); `CSC_LINK` is for its macOS job only.
 /// - Team IDs (NOV-082): every macOS release workflow signs and notarizes
 ///   with the `APPLE_TEAM_ID` secret, whose value the owner supplied.
 ///
-/// Gaps, left `None` on purpose: NovaGitX on Windows (its `win` build signs
-/// with `CSC_LINK`, the Apple Developer ID `.p12` its macOS job imports,
-/// not the Azure certificate: novagitx `electron-builder.cjs:90`,
-/// `.github/workflows/release.yml:112`), and the Team ID of the appcast
-/// products, which the appcast gap blocks anyway. For those,
-/// `install_product` stops with a "missing data" error before any download.
+/// Gap, left `None` on purpose: the Team ID of the appcast products, which
+/// the appcast gap blocks anyway. For those, `install_product` stops with a
+/// "missing data" error before any download.
 pub const PRODUCTS: &[Product] = &[
     Product {
         slug: "novapad",
@@ -394,8 +395,9 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-1841f7e00ed14c2da91ef9b585ba06e8.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            // Signed with CSC_LINK, not the Azure certificate: see the gaps above.
-            None,
+            // novagitx electron-builder.cjs:96-102 azureSignOptions
+            // (AZURE_PUBLISHER_NAME), novapizza/novagitx#19
+            Some(AZURE_SIGNER),
             None,
         ),
         mac: mac(
