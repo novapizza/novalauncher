@@ -4,7 +4,14 @@
 import catalog from "./catalog.data.js";
 import { findUpdates, renderView, timeAgo } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
-import { loadVersionCache, platformFromUserAgent, readCappedText, refreshManifests, saveVersionCache } from "./refresh.js";
+import {
+  createVersionRefresher,
+  loadVersionCache,
+  platformFromUserAgent,
+  readCappedText,
+  refreshManifests,
+  saveVersionCache,
+} from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
 import { createChangelogs } from "./changelog.js";
@@ -201,6 +208,14 @@ async function refreshLater() {
   return { ok: failed.length === 0, read: Object.keys(fresh) };
 }
 
+// The window only hides when closed and the launcher stays in the tray, so the
+// latest versions are read at start and again, at most every 15 minutes, when
+// the window comes back (NOV-106). A later read that fails is only logged.
+const versionRefresher = createVersionRefresher(refreshLater);
+function refreshVersionsIfStale() {
+  versionRefresher.refreshIfStale().catch((error) => console.error("novalauncher: version refresh failed", error));
+}
+
 // Installed apps are looked up after first paint (the cached result is in the
 // first frame) and again each time the window comes back, as an app may have
 // been installed or removed meanwhile. Only one lookup runs at a time; an ask
@@ -241,7 +256,7 @@ requestAnimationFrame(() =>
     idle(() => {
       Promise.all([
         detectSoon(),
-        refreshLater().catch((error) => {
+        versionRefresher.refreshIfStale().catch((error) => {
           console.error("novalauncher: version refresh failed", error);
           return { ok: false, read: [] };
         }),
@@ -262,9 +277,14 @@ requestAnimationFrame(() =>
         el.textContent = `${el.dataset.agoLabel} ${timeAgo(new Date(el.dataset.ago), now)}`;
       }
     }, 30_000);
-    window.addEventListener("focus", detectSoon);
+    window.addEventListener("focus", () => {
+      detectSoon();
+      refreshVersionsIfStale();
+    });
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) detectSoon();
+      if (document.hidden) return;
+      detectSoon();
+      refreshVersionsIfStale();
     });
   }),
 );
