@@ -874,6 +874,22 @@ main > * + * {
   accent-color: var(--accent);
 }
 
+.update-choice legend {
+  padding: 0 0.25rem;
+  color: var(--text);
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text);
+}
+
+.switch input {
+  accent-color: var(--accent);
+}
+
 .app-footer {
   display: flex;
   flex-wrap: wrap;

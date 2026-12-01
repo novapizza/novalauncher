@@ -162,7 +162,9 @@ Follows NOV-004 (recommendations 1, 2, 3, 8) and NOV-005:
   manifests after first paint, in idle time, and cached for the next start.
   A failed fetch keeps the cached value.
 - **One window, one webview.** No UI framework, no web fonts, no background
-  services, and no update check on start.
+  services, and no update check before first paint. Auto-update (off by
+  default, see "Auto-update") only starts after the first lookup of installed
+  apps has finished.
 - **Warm open (NOV-004 rec. 4, option A).** Closing hides the window and the
   app stays resident. A second start is handed to the running app by
   `tauri-plugin-single-instance`, which shows the existing window, so WebView2
@@ -428,3 +430,29 @@ same catalog, installed-app lookup and install engine as the cards:
 
 Download size, release dates, release notes, pausing and cancelling are not
 shown: neither novasuite nor the install engine provides them.
+
+## Auto-update
+
+**Settings > Updates** has an **Update installed apps automatically** switch
+(NOV-096). It is **off by default**; the choice is saved in `localStorage`
+(`novalauncher.autoUpdate`) like the theme.
+
+- **When it runs.** Never before first paint, and never before the first
+  lookup of installed apps and latest versions after start has ended. From
+  then on, after every lookup of installed apps that succeeds (at start, and
+  each time the window gets focus or becomes visible), and when the switch is
+  turned on. Nothing starts while no lookup has succeeded yet, so a stale
+  cached list is never acted on.
+- **What it updates.** Every installed app that the Update button would
+  offer to update (the same `isNewerVersion` comparison). Each one runs the
+  same install engine as **Update**, with the same hash and signature
+  checks.
+- **Where it shows.** On the card and on the Downloads & Updates page, as
+  for an update started by hand: the progress bar under Active Downloads,
+  then **Updated**, or **Update failed** with a **Retry** button. The page's
+  summary says "Auto-update is on".
+- **On failure.** The same as a failed Update (see "Installing apps"): a
+  download that fails a check is deleted before anything runs, and the card
+  keeps the app's version and offers **Retry**. An app whose update failed is not tried
+  again automatically until the launcher restarts, and one failure does not
+  stop the other apps' updates.

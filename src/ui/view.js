@@ -294,7 +294,8 @@ function versionText(version) {
 // checking: installed apps and latest versions are still being looked up after
 // first paint; until then the page shows the cached state. checkedAt: when the
 // last lookup finished. checkFailed: that lookup, or part of it, failed.
-function renderDownloads({ snapshot, versions, installed = {}, installs = {}, checking = false, checkedAt = null, checkFailed = false }) {
+// autoUpdate: the Settings switch; its updates run as Active Downloads.
+function renderDownloads({ snapshot, versions, installed = {}, installs = {}, checking = false, checkedAt = null, checkFailed = false, autoUpdate = false }) {
   const released = snapshot.products.filter(isReleased);
   const running = released.filter((p) => isInProgress(own(installs, p.slug)));
   const updates = new Set(findUpdates(released, versions, installed));
@@ -309,6 +310,7 @@ function renderDownloads({ snapshot, versions, installed = {}, installs = {}, ch
   let checked = "";
   if (checking) checked = " Checking for updates…";
   else if (checkedAt) checked = ` ${checkFailed ? "Last check failed" : "Last checked"} <span class="mono">${clock(checkedAt)}</span>`;
+  if (autoUpdate) checked += " Auto-update is on.";
   const updateAll = startable.length
     ? `<button class="btn btn-primary" type="button" data-action="update-all">Update All</button>`
     : "";
@@ -381,12 +383,16 @@ function renderNews() {
   );
 }
 
-function renderSettings({ themeChoice }) {
+function renderSettings({ themeChoice, autoUpdate = false }) {
   const option = (value, label) =>
     `<label class="radio"><input type="radio" name="theme" value="${value}"${themeChoice === value ? " checked" : ""}> ${label}</label>`;
   return (
     `<section class="app-section"><div class="section-head"><div><span class="eyebrow">Settings</span><h2>Appearance</h2></div></div>` +
-    `<fieldset class="panel theme-choice"><legend>Theme</legend>${option("system", "Match system")}${option("light", "Light")}${option("dark", "Dark")}</fieldset></section>`
+    `<fieldset class="panel theme-choice"><legend>Theme</legend>${option("system", "Match system")}${option("light", "Light")}${option("dark", "Dark")}</fieldset></section>` +
+    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">Settings</span><h2>Updates</h2></div></div>` +
+    `<fieldset class="panel update-choice"><legend>Auto-update</legend>` +
+    `<label class="switch"><input type="checkbox" role="switch" name="auto-update"${autoUpdate ? " checked" : ""}> Update installed apps automatically</label>` +
+    `<p class="muted">After the launcher checks for updates, out-of-date apps are updated in the background, with the same checks as the Update button.</p></fieldset></section>`
   );
 }
 
