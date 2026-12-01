@@ -278,6 +278,15 @@ test("installed and up to date: says nothing about a check that did not verify t
   }
 });
 
+test("installed and up to date: an app whose installed version is unknown is not marked checked or verified", () => {
+  const installed = { ...INSTALLED, nmtr: { version: "", location: "" } };
+  const html = section(page({ installed, checkedAt: minutesAgo(2), verified: ["nmtr"], now: NOW }), "current");
+
+  assert.match(html, /Version unknown/);
+  assert.doesNotMatch(html, /Checked|verified/);
+  assert.match(html, />1 app</);
+});
+
 test("pending updates: shows the download size and release date read from the manifest", () => {
   const html = section(
     page({ releases: { novapad: { size: 18_400_000, releaseDate: "2026-12-01T09:00:00.000Z" }, novagitx: { size: 228_000 } }, now: NOW }),
