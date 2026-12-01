@@ -10,7 +10,7 @@ use base64::Engine as _;
 use reqwest::Url;
 use sha2::Digest as _;
 
-use super::system::{check_signing_identity, parse_mount_point};
+use super::system::{check_signer, check_signing_identity, parse_mount_point};
 use super::*;
 
 const PUBLISHER: &str = "Nova Test Publisher";
@@ -126,6 +126,9 @@ struct Fake {
     download_error: Option<String>,
     chunks: Vec<(u64, Option<u64>)>,
     authenticode: Result<(), String>,
+    /// When set, the signer a trusted signature names: `verify_authenticode`
+    /// then runs the real `check_signer` instead of returning `authenticode`.
+    signer: Option<&'static str>,
     run_result: Result<(), String>,
     zip_files: Vec<(String, Vec<u8>)>,
     dmg_app: Option<&'static str>,
@@ -153,6 +156,7 @@ impl Fake {
             download_error: None,
             chunks: Vec::new(),
             authenticode: Ok(()),
+            signer: None,
             run_result: Ok(()),
             zip_files: Vec::new(),
             dmg_app: Some("NovaPad.app"),
@@ -249,7 +253,10 @@ impl System for Fake {
     fn verify_authenticode(&self, file: &Path, publishers: &[&str]) -> Result<(), String> {
         let name = file.file_name().unwrap().to_string_lossy();
         self.log(format!("authenticode {name} {}", publishers.join(" | ")));
-        self.authenticode.clone()
+        match self.signer {
+            Some(signer) => check_signer(Some(signer), publishers),
+            None => self.authenticode.clone(),
+        }
     }
 
     fn system32(&self) -> PathBuf {
@@ -628,7 +635,7 @@ fn installs_lumia_on_windows_checking_its_pinned_publisher() {
         vec![
             "fetch https://release.lumia.asia/latest.yml",
             "download https://release.lumia.asia/Lumia-Setup-1.1.4.exe",
-            "authenticode Lumia-Setup-1.1.4.exe CreativeForce inc",
+            "authenticode Lumia-Setup-1.1.4.exe Creativeforce.io, Inc. | CreativeForce inc",
             "run",
         ]
     );
@@ -667,7 +674,7 @@ fn installs_novapad_on_windows_checking_its_pinned_publisher() {
         vec![
             format!("fetch {host}/latest.yml"),
             format!("download {host}/NovaPad-Setup-1.6.18.exe"),
-            "authenticode NovaPad-Setup-1.6.18.exe CreativeForce inc".to_string(),
+            "authenticode NovaPad-Setup-1.6.18.exe Creativeforce.io, Inc. | CreativeForce inc".to_string(),
             "run".to_string(),
         ]
     );
@@ -682,16 +689,35 @@ fn runs_the_novaproxy_exe_as_an_nsis_installer() {
     let fake = Fake::new(windows_yml("NovaProxy_0.1.0_x64-setup.exe", &sha512_b64(PAYLOAD)));
     let (result, _) = install_on(&fake, table_product("novaproxy"), Os::Windows, Arch::X64);
     assert_eq!(result, Ok(()));
-    assert!(fake.calls().contains(&format!("authenticode NovaProxy_0.1.0_x64-setup.exe {AZURE_SIGNER}")));
+    let signers = AZURE_SIGNERS.join(" | ");
+    assert!(fake.calls().contains(&format!("authenticode NovaProxy_0.1.0_x64-setup.exe {signers}")), "{:?}", fake.calls());
     assert_eq!(fake.runs.borrow()[0].1, vec![OsString::from("/S")]);
     assert!(fake.temp_is_empty());
 }
 
-/// The common name of the Azure Trusted Signing certificate, in the case
-/// the certificate itself has (`lumia/release/Lumia Setup 1.1.4.exe`). The
-/// CI secret `AZURE_PUBLISHER_NAME` holds it as a subject, `CN=…`; the
-/// signature check compares the simple display name, without `CN=` (NOV-082).
-const AZURE_SIGNER: &str = "CreativeForce inc";
+/// The common names the Azure Trusted Signing certificate has been seen
+/// with, in the case the certificate itself has: `Creativeforce.io, Inc.`
+/// on the Lumia v3.0.2 update (NOV-098) and `CreativeForce inc` on
+/// `lumia/release/Lumia Setup 1.1.4.exe`. The CI secret
+/// `AZURE_PUBLISHER_NAME` holds the name as a subject, `CN=…`; the signature
+/// check compares the simple display name, without `CN=` (NOV-082).
+const AZURE_SIGNERS: [&str; 2] = ["Creativeforce.io, Inc.", "CreativeForce inc"];
+/// Every Windows app signed through the Azure Trusted Signing account.
+const AZURE_SIGNED: [&str; 6] = ["novapad", "lumia", "novagitx", "nmtr", "novaproxy", "novapdf"];
+/// Signer names that differ from an accepted one only by case, by being a
+/// part of it, by extra text or by the `CN=` prefix: each must be refused.
+const NEAR_MISSES: [&str; 10] = [
+    "CreativeForce Inc",
+    "creativeforce inc",
+    "CREATIVEFORCE INC",
+    "CreativeForce",
+    "Creativeforce.io",
+    "Creativeforce.io, Inc",
+    "CreativeForce.io, Inc.",
+    "CN=CreativeForce inc",
+    " CreativeForce inc",
+    "Creativeforce.io, Inc. Evil",
+];
 /// The CI secret `APPLE_TEAM_ID` every macOS release workflow signs and
 /// notarizes with (NOV-082).
 const APPLE_TEAM: &str = "Y5K3N5Y6PY";
@@ -711,7 +737,7 @@ fn plans_a_windows_install_checking_the_azure_signer_for_nmtr_novaproxy_novaquir
         let product = table_entry(slug);
         match plan(product, Os::Windows) {
             Ok((manifest_url, format, Target::Windows { publishers, .. })) => {
-                if publishers != [AZURE_SIGNER] {
+                if publishers != AZURE_SIGNERS {
                     failures.push(format!("{slug}: publishers {publishers:?}"));
                 }
                 if manifest_url != product.windows.unwrap().manifest_url || format != ManifestFormat::Yaml {
@@ -723,6 +749,93 @@ fn plans_a_windows_install_checking_the_azure_signer_for_nmtr_novaproxy_novaquir
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The signer names `plan` takes from the real table for a Windows install.
+fn planned_signers(slug: &str) -> &'static [&'static str] {
+    match plan(table_entry(slug), Os::Windows) {
+        Ok((_, _, Target::Windows { publishers, .. })) => publishers,
+        Ok(_) => panic!("{slug}: planned a macOS install"),
+        Err(error) => panic!("{slug}: {error}"),
+    }
+}
+
+/// A real Lumia update was refused: 'signed by "Creativeforce.io, Inc.",
+/// expected "CreativeForce inc"' (NOV-098). Every app signed through the
+/// Azure account accepts both names the certificate has been seen with.
+#[test]
+fn accepts_either_creativeforce_signer_name_for_every_azure_signed_windows_app() {
+    let mut failures = Vec::new();
+    for slug in AZURE_SIGNED {
+        let publishers = planned_signers(slug);
+        for signer in AZURE_SIGNERS {
+            if let Err(error) = check_signer(Some(signer), publishers) {
+                failures.push(format!("{slug}: {error}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// NovaKey's own certificate is unchanged (NOV-076).
+#[test]
+fn keeps_novakey_pinned_to_its_own_signer_only() {
+    let publishers = planned_signers("novakey");
+    assert_eq!(publishers, ["Creativeforce.io, Inc."]);
+    assert_eq!(check_signer(Some("Creativeforce.io, Inc."), publishers), Ok(()));
+}
+
+#[test]
+fn refuses_a_near_miss_signer_for_every_windows_app_in_the_table() {
+    let mut accepted = Vec::new();
+    for product in PRODUCTS.iter().filter(|product| product.windows.is_some()) {
+        let publishers = planned_signers(product.slug);
+        for signer in NEAR_MISSES {
+            if check_signer(Some(signer), publishers).is_ok() {
+                accepted.push(format!("{}: {signer:?}", product.slug));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+#[test]
+fn names_the_signer_and_every_accepted_name_when_refusing() {
+    assert_eq!(
+        check_signer(Some("CreativeForce Inc"), &AZURE_SIGNERS),
+        Err(r#"signed by "CreativeForce Inc", expected "Creativeforce.io, Inc." or "CreativeForce inc""#.into())
+    );
+}
+
+#[test]
+fn refuses_a_signer_that_could_not_be_read() {
+    assert_eq!(check_signer(None, &AZURE_SIGNERS), Err("could not read the signer".into()));
+}
+
+/// The Lumia update that failed, run again through the real table entry and
+/// the real signer check.
+#[test]
+fn installs_a_lumia_update_signed_as_creativeforce_io_inc() {
+    let mut fake = Fake::new(windows_yml("Lumia-Setup-3.0.2.exe", &sha512_b64(PAYLOAD)));
+    fake.signer = Some("Creativeforce.io, Inc.");
+    let (result, events) = install_on(&fake, table_product("lumia"), Os::Windows, Arch::X64);
+    assert_eq!(result, Ok(()));
+    assert!(fake.called("run"), "{:?}", fake.calls());
+    assert_eq!(events.last(), Some(&Progress::Done));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn aborts_a_lumia_update_signed_by_a_near_miss_name_and_deletes_the_download() {
+    let mut fake = Fake::new(windows_yml("Lumia-Setup-3.0.2.exe", &sha512_b64(PAYLOAD)));
+    fake.signer = Some("CreativeForce Inc");
+    let (result, _) = install_on(&fake, table_product("lumia"), Os::Windows, Arch::X64);
+    assert!(
+        matches!(result, Err(InstallError::Signature(ref error)) if error.starts_with(r#"signed by "CreativeForce Inc""#)),
+        "{result:?}"
+    );
+    assert!(!fake.called("run"), "{:?}", fake.calls());
+    assert!(fake.temp_is_empty());
 }
 
 #[test]
@@ -1119,6 +1232,15 @@ fn refuses_a_mac_product_without_team_id_before_any_download() {
 fn refuses_a_windows_product_without_publisher_before_any_download() {
     let fake = nsis_fake();
     let product = windows_product(ManifestFormat::Yaml, Some(ExeInstaller::Nsis), None, None);
+    let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("publisher")), "{result:?}");
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn refuses_a_windows_product_with_an_empty_signer_list_before_any_download() {
+    let fake = nsis_fake();
+    let product = windows_product(ManifestFormat::Yaml, Some(ExeInstaller::Nsis), Some(&[]), None);
     let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
     assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("publisher")), "{result:?}");
     assert!(fake.calls().is_empty());
