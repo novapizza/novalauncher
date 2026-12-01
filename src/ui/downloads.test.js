@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as view from "./view.js";
+import { createChangelogs } from "./changelog.js";
 
 const { renderView } = view;
 const findUpdates = (...args) => view.findUpdates(...args);
@@ -145,7 +146,7 @@ test("active downloads: shows each running install or update with the install en
   assert.match(html, /aria-label="Updating NovaPad"/);
   assert.match(html, /class="install-status"[^>]*>Installing…</);
   assert.match(html, /NovaPad v1\.7\.0/);
-  assert.doesNotMatch(html, /data-action=/);
+  assert.doesNotMatch(html, /data-action="(install|update)"/);
 });
 
 test("active downloads: says nothing is downloading when no install runs", () => {
@@ -310,6 +311,320 @@ test("pending updates: shows no size or release date when the manifest has none"
   assert.doesNotMatch(html, /dl-size|Released/);
 });
 
+// NOV-104: Pause and Cancel, bytes and time left, bandwidth, the platform
+// label and speed graph, and View Changelog (engine contract from NOV-103).
+
+const DOWNLOADING = {
+  state: "downloading",
+  percent: 68,
+  downloadedBytes: 14_200_000,
+  totalBytes: 21_000_000,
+  bytesPerSecond: 3_400_000,
+  speeds: [1_000_000, 2_000_000, 3_400_000],
+};
+
+const activeRow = (html, slug) => {
+  const start = html.indexOf(`class="dl-active" data-slug="${slug}"`);
+  assert.notEqual(start, -1, `active row ${slug} rendered`);
+  const next = html.indexOf('class="dl-active"', start + 1);
+  return html.slice(start, next === -1 ? undefined : next);
+};
+
+test("active downloads: shows the percent with MB done and total, and the time left", () => {
+  const row = activeRow(section(page({ installs: { lumia: DOWNLOADING } }), "active"), "lumia");
+
+  assert.match(row, /class="install-status"[^>]*>Downloading 68% · 14\.2 MB \/ 21\.0 MB</);
+  assert.match(row, /<span class="dl-eta">~2s remaining<\/span>/);
+});
+
+test("active downloads: a download with nothing done yet shows 0 KB, not 1 KB", () => {
+  const row = (downloadedBytes) =>
+    activeRow(section(page({ installs: { lumia: { ...DOWNLOADING, percent: 0, downloadedBytes } } }), "active"), "lumia");
+
+  assert.match(row(0), /class="install-status"[^>]*>Downloading 0% · 0 KB \/ 21\.0 MB</);
+  assert.match(row(400), /class="install-status"[^>]*>Downloading 0% · 0 KB \/ 21\.0 MB</);
+});
+
+test("active downloads: a stalled download shows a bandwidth of 0 B/s and no time left", () => {
+  const html = section(page({ installs: { lumia: { ...DOWNLOADING, bytesPerSecond: 0 } } }), "active");
+
+  assert.match(html, /<span class="count">Bandwidth: 0 B\/s<\/span>/);
+  assert.doesNotMatch(html, /dl-eta/);
+});
+
+test("active downloads: words a longer time left in minutes or hours", () => {
+  const left = (bytesLeft) =>
+    activeRow(
+      section(page({ installs: { lumia: { ...DOWNLOADING, downloadedBytes: 0, totalBytes: bytesLeft, bytesPerSecond: 1_000_000 } } }), "active"),
+      "lumia",
+    ).match(/class="dl-eta">([^<]*)</)[1];
+
+  assert.equal(left(59_000_000), "~59s remaining");
+  assert.equal(left(61_000_000), "~2m remaining");
+  assert.equal(left(7_200_000_000), "~2h remaining");
+});
+
+test("active downloads: shows only MB done, and no time left, when the total or speed is unknown", () => {
+  const noTotal = activeRow(section(page({ installs: { lumia: { ...DOWNLOADING, percent: null, totalBytes: null } } }), "active"), "lumia");
+  const noSpeed = activeRow(section(page({ installs: { lumia: { ...DOWNLOADING, bytesPerSecond: null } } }), "active"), "lumia");
+
+  assert.match(noTotal, /class="install-status"[^>]*>Downloading… · 14\.2 MB</);
+  assert.doesNotMatch(noTotal, /dl-eta/);
+  assert.match(noSpeed, /Downloading 68% · 14\.2 MB \/ 21\.0 MB</);
+  assert.doesNotMatch(noSpeed, /dl-eta/);
+});
+
+test("active downloads: the section head shows the bandwidth of every running download", () => {
+  const html = section(
+    page({ installs: { lumia: DOWNLOADING, novapad: { ...DOWNLOADING, bytesPerSecond: 1_400_000, update: true } } }),
+    "active",
+  );
+
+  assert.match(html, /<span class="count">Bandwidth: 4\.8 MB\/s<\/span>/);
+});
+
+test("active downloads: the section head counts the running installs while no speed is known", () => {
+  const html = section(page({ installs: { lumia: { ...DOWNLOADING, bytesPerSecond: null } } }), "active");
+
+  assert.match(html, /<span class="count">1 running<\/span>/);
+  assert.doesNotMatch(html, /Bandwidth/);
+});
+
+test("active downloads: shows the platform the download is for", () => {
+  const installs = { lumia: DOWNLOADING };
+
+  assert.match(activeRow(section(page({ installs, platform: "windows" }), "active"), "lumia"), /<span class="dl-platform">Windows<\/span>/);
+  assert.match(activeRow(section(page({ installs, platform: "mac" }), "active"), "lumia"), /<span class="dl-platform">macOS<\/span>/);
+  assert.doesNotMatch(activeRow(section(page({ installs, platform: null }), "active"), "lumia"), /dl-platform/);
+});
+
+test("active downloads: draws the speed graph from the last speeds, highest at the top", () => {
+  const row = activeRow(section(page({ installs: { lumia: { ...DOWNLOADING, speeds: [0, 2, 4] } } }), "active"), "lumia");
+
+  assert.match(row, /<svg class="dl-spark" viewBox="0 0 96 16" aria-hidden="true"><path d="M1 15L48 8.5L95 2"\/><\/svg>/);
+});
+
+test("active downloads: draws no speed graph until two speeds are known", () => {
+  for (const speeds of [undefined, [5]]) {
+    const row = activeRow(section(page({ installs: { lumia: { ...DOWNLOADING, speeds } } }), "active"), "lumia");
+    assert.doesNotMatch(row, /dl-spark/);
+  }
+});
+
+test("active downloads: a download can be paused or cancelled", () => {
+  const row = activeRow(section(page({ installs: { lumia: DOWNLOADING } }), "active"), "lumia");
+
+  assert.match(row, /<button class="btn btn-secondary" type="button" data-action="pause" data-slug="lumia">Pause<\/button>/);
+  assert.match(row, /<button class="btn dl-cancel" type="button" data-action="cancel" data-slug="lumia" aria-label="Cancel download">✕<\/button>/);
+  assert.doesNotMatch(row, /data-action="resume"|disabled/);
+});
+
+test("active downloads: a paused download says Paused, can be resumed or cancelled, and shows no time left", () => {
+  const html = page({ installs: { novapad: { ...DOWNLOADING, state: "paused", bytesPerSecond: null, update: true } } });
+  const row = activeRow(section(html, "active"), "novapad");
+
+  assert.match(row, /class="install-status"[^>]*>Paused 68% · 14\.2 MB \/ 21\.0 MB</);
+  assert.match(row, /data-action="resume" data-slug="novapad">Resume<\/button>/);
+  assert.match(row, /data-action="cancel" data-slug="novapad"/);
+  assert.doesNotMatch(row, /data-action="pause"|dl-eta/);
+  assert.deepEqual(slugsIn(section(html, "pending")), ["novagitx"], "a paused update is still active, not pending");
+  assert.match(html, /class="dl-chip">1 active download</);
+});
+
+test("active downloads: offers no Pause or Cancel once the download is over, as the engine refuses them", () => {
+  for (const state of ["starting", "verifying", "installing"]) {
+    const row = activeRow(section(page({ installs: { lumia: { state, percent: null } } }), "active"), "lumia");
+    assert.doesNotMatch(row, /data-action=/, state);
+    assert.match(row, /<button class="btn btn-ghost" type="button" disabled>Installing…<\/button>/, state);
+  }
+});
+
+test("pending updates: a cancelled update is pending again, with its Update button", () => {
+  const html = page({ installs: { novapad: { state: "cancelled", update: true } } });
+
+  assert.deepEqual(slugsIn(section(html, "active")), []);
+  assert.match(section(html, "pending"), /data-action="update" data-slug="novapad">Update<\/button>/);
+  assert.match(section(html, "pending"), />2 ready</);
+});
+
+const pendingCard = (html, slug) => {
+  const start = html.indexOf(`class="dl-card" data-slug="${slug}"`);
+  assert.notEqual(start, -1, `pending card ${slug} rendered`);
+  return html.slice(start, html.indexOf("</article>", start));
+};
+
+test("pending updates: each card has a closed View Changelog button", () => {
+  const card = pendingCard(section(page(), "pending"), "novagitx");
+
+  assert.match(
+    card,
+    /<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="novagitx" aria-expanded="false">View Changelog<\/button>/,
+  );
+  assert.doesNotMatch(card, /dl-changelog/);
+});
+
+test("pending updates: an open changelog says it is loading until the release notes arrive", () => {
+  const card = pendingCard(section(page({ changelogs: { novagitx: { open: true, state: "loading" } } }), "pending"), "novagitx");
+
+  assert.match(card, /aria-expanded="true">View Changelog</);
+  assert.match(card, /<div class="dl-changelog"[^>]*><p class="dl-changelog-head">Release notes<\/p><p class="muted">Loading release notes…<\/p><\/div>/);
+});
+
+test("pending updates: an open changelog lists the release notes, one point per line, as text", () => {
+  const notes = "- Interactive rebase timeline.\n\n* Faster <b>diffs</b>.\n• Fixed SSH forwarding.\nPlain line.";
+  const card = pendingCard(
+    section(page({ changelogs: { novagitx: { open: true, state: "ready", version: "1.9.0", notes } } }), "pending"),
+    "novagitx",
+  );
+
+  assert.match(card, /<p class="dl-changelog-head">Release notes · v1\.9\.0<\/p>/);
+  assert.match(
+    card,
+    /<ul><li>Interactive rebase timeline\.<\/li><li>Faster &lt;b&gt;diffs&lt;\/b&gt;\.<\/li><li>Fixed SSH forwarding\.<\/li><li>Plain line\.<\/li><\/ul>/,
+  );
+  assert.doesNotMatch(card, /<b>/);
+});
+
+test("pending updates: an open changelog says so when the release has no notes", () => {
+  for (const notes of [null, "  \n "]) {
+    const card = pendingCard(
+      section(page({ changelogs: { novagitx: { open: true, state: "ready", version: null, notes } } }), "pending"),
+      "novagitx",
+    );
+    assert.match(card, /<p class="dl-changelog-head">Release notes<\/p><p class="muted">This release has no release notes\.<\/p>/);
+  }
+});
+
+test("pending updates: an open changelog shows why the release notes could not be read, as text", () => {
+  const card = pendingCard(
+    section(page({ changelogs: { novagitx: { open: true, state: "error", message: "download failed: <HTTP 404>" } } }), "pending"),
+    "novagitx",
+  );
+
+  assert.match(card, /<p class="install-status error" role="alert">Could not read the release notes: download failed: &lt;HTTP 404&gt;<\/p>/);
+});
+
+test("pending updates: a closed changelog shows nothing, even once read", () => {
+  const card = pendingCard(
+    section(page({ changelogs: { novagitx: { open: false, state: "ready", version: "1.9.0", notes: "x" } } }), "pending"),
+    "novagitx",
+  );
+
+  assert.match(card, /aria-expanded="false"/);
+  assert.doesNotMatch(card, /dl-changelog/);
+});
+
+// The release notes behind View Changelog, read with the engine's
+// release_notes command only when a changelog is first opened.
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function changelogSetup() {
+  const calls = [];
+  let changes = 0;
+  const changelogs = createChangelogs({
+    invoke: (command, args) => {
+      const d = deferred();
+      calls.push({ command, args, ...d });
+      return d.promise;
+    },
+    onChange: () => changes++,
+  });
+  return { calls, changelogs, changes: () => changes };
+}
+
+test("changelog: has nothing open before View Changelog is pressed, and reads nothing", () => {
+  const { calls, changelogs } = changelogSetup();
+
+  assert.deepEqual(changelogs.states(), {});
+  assert.equal(calls.length, 0);
+});
+
+test("changelog: opening reads the release notes from the engine, loading until they arrive", async () => {
+  const { calls, changelogs, changes } = changelogSetup();
+
+  changelogs.toggle("novagitx");
+  assert.deepEqual(changelogs.states(), { novagitx: { open: true, state: "loading" } });
+  assert.equal(changes(), 1);
+  assert.deepEqual(
+    calls.map(({ command, args }) => ({ command, args })),
+    [{ command: "release_notes", args: { productId: "novagitx" } }],
+  );
+
+  calls[0].resolve({ version: "1.9.0", notes: "- Rebase timeline." });
+  await tick();
+  assert.deepEqual(changelogs.states(), { novagitx: { open: true, state: "ready", version: "1.9.0", notes: "- Rebase timeline." } });
+  assert.equal(changes(), 2);
+});
+
+test("changelog: pressing again closes it, and reopening does not read the notes again", async () => {
+  const { calls, changelogs } = changelogSetup();
+  changelogs.toggle("novagitx");
+  calls[0].resolve({ version: "1.9.0", notes: "x" });
+  await tick();
+
+  changelogs.toggle("novagitx");
+  assert.equal(changelogs.states().novagitx.open, false);
+  changelogs.toggle("novagitx");
+
+  assert.deepEqual(changelogs.states().novagitx, { open: true, state: "ready", version: "1.9.0", notes: "x" });
+  assert.equal(calls.length, 1);
+});
+
+test("changelog: closing while loading keeps it closed when the notes arrive", async () => {
+  const { calls, changelogs } = changelogSetup();
+  changelogs.toggle("novagitx");
+  changelogs.toggle("novagitx");
+
+  calls[0].resolve({ version: "1.9.0", notes: "x" });
+  await tick();
+
+  assert.deepEqual(changelogs.states().novagitx, { open: false, state: "ready", version: "1.9.0", notes: "x" });
+});
+
+test("changelog: shows the engine's message when the notes cannot be read, and tries again when reopened", async () => {
+  const { calls, changelogs } = changelogSetup();
+  changelogs.toggle("novagitx");
+
+  calls[0].reject("download failed: HTTP 404");
+  await tick();
+  assert.deepEqual(changelogs.states().novagitx, { open: true, state: "error", message: "download failed: HTTP 404" });
+
+  changelogs.toggle("novagitx");
+  changelogs.toggle("novagitx");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(changelogs.states().novagitx, { open: true, state: "loading" });
+});
+
+test("changelog: says the notes could not be read when the engine gives no message", async () => {
+  const { calls, changelogs } = changelogSetup();
+  changelogs.toggle("novagitx");
+
+  calls[0].reject(new Error(""));
+  await tick();
+
+  assert.equal(changelogs.states().novagitx.message, "The release notes could not be read.");
+});
+
+test("changelog: treats an answer without text version or notes as none", async () => {
+  const { calls, changelogs } = changelogSetup();
+  changelogs.toggle("novagitx");
+  changelogs.toggle("novapad");
+
+  calls[0].resolve(undefined);
+  calls[1].resolve({ version: 19, notes: ["x"] });
+  await tick();
+
+  assert.deepEqual(changelogs.states().novagitx, { open: true, state: "ready", version: null, notes: null });
+  assert.deepEqual(changelogs.states().novapad, { open: true, state: "ready", version: null, notes: null });
+});
+
 test("timeAgo words how long ago a time was, like the design", () => {
   const { timeAgo } = view;
   const ago = (ms) => timeAgo(new Date(NOW.getTime() - ms), NOW);
@@ -355,7 +670,23 @@ function themeVars(theme) {
 
 test("the page and the nav badge take their colours from both themes", () => {
   const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.(?:dl-|nav-badge)[^{}]*)\{([^}]*)\}/gm)];
-  for (const selector of [".dl-summary", ".dl-card", ".dl-row", ".dl-chip", ".dl-new", ".nav-badge", ".dl-auto", ".dl-size", ".dl-ago"]) {
+  for (const selector of [
+    ".dl-summary",
+    ".dl-card",
+    ".dl-row",
+    ".dl-chip",
+    ".dl-new",
+    ".nav-badge",
+    ".dl-auto",
+    ".dl-size",
+    ".dl-ago",
+    ".dl-eta",
+    ".dl-platform",
+    ".dl-spark",
+    ".dl-cancel",
+    ".dl-controls",
+    ".dl-changelog",
+  ]) {
     assert.ok(rules.some((m) => m[2].includes(selector)), `rule for ${selector}`);
   }
   for (const [, , selector, body] of rules) {

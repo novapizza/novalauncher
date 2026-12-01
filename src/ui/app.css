@@ -785,8 +785,87 @@ main > * + * {
   gap: 0.5rem;
 }
 
-.dl-progress .btn {
+/* Design order: step and time left, then the bar, then platform and speed graph. */
+.dl-progress .install-progress {
+  order: 1;
+}
+
+.dl-eta {
   margin-left: auto;
+  color: var(--muted);
+  font: 500 12px/16px var(--font-mono);
+}
+
+.dl-progress-foot {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: space-between;
+  order: 2;
+}
+
+.dl-platform {
+  color: var(--muted);
+  font: 500 11px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.dl-spark {
+  width: 6rem;
+  height: 1rem;
+  margin-left: auto;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dl-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.dl-cancel {
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  background: var(--chip);
+  color: var(--muted);
+}
+
+.dl-cancel:hover {
+  background: var(--update-bg);
+  color: var(--warn);
+}
+
+.dl-changelog {
+  padding: 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--versions-bg);
+  color: var(--muted);
+}
+
+.dl-changelog-head {
+  margin: 0 0 0.25rem;
+  color: var(--accent);
+  font: 500 11px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dl-changelog p,
+.dl-changelog ul {
+  margin: 0;
+  font-size: 12px;
+}
+
+.dl-changelog ul {
+  display: grid;
+  gap: 0.25rem;
+  padding-left: 1.25rem;
 }
 
 .dl-grid {
@@ -821,7 +900,13 @@ main > * + * {
 
 .dl-card .card-foot {
   justify-content: flex-end;
+  gap: 0.5rem;
   margin-top: auto;
+}
+
+/* View Changelog sits beside Update, not pushed apart by .card-foot .btn. */
+.dl-card .card-foot .btn {
+  margin-left: 0;
 }
 
 .dl-versions {

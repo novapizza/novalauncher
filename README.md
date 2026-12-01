@@ -224,7 +224,9 @@ is in `src-tauri/src/install/` (NOV-071).
   `src-tauri/src/install/mod.rs`.
 - **On the card.** While it runs, the card shows a progress bar
   (downloading with a percent when the server gives a size, otherwise a
-  moving bar; then verifying, then installing) and the button is disabled,
+  moving bar, and the MB done once the engine reports them; then verifying,
+  then installing; "Paused" while paused from the Downloads & Updates page)
+  and the button is disabled,
   so the same app cannot be installed twice at once. On success, the
   launcher looks for installed apps again, and the card shows **Installed**
   with its version and a **Launch** button instead of Install. From then on
@@ -431,14 +433,41 @@ same catalog, installed-app lookup and install engine as the cards:
   update is queued or running and none is left to start, it shows
   **Updating All…** and cannot be pressed.
 - **Active Downloads.** Each install or update that is running, with the
-  same progress bar and steps as its card.
+  same progress bar and steps as its card (NOV-104 adds the rest of the
+  design, from the install engine's progress events and commands of
+  NOV-103):
+  - the percent with the MB done and the total ("Downloading 68% · 14.2 MB
+    / 21.0 MB"; only the MB done when the server sends no size), and the
+    time left ("~2s remaining", in minutes or hours when longer), worked out
+    from the bytes left and the speed over the last second. No time left is
+    shown while the speed or size is unknown;
+  - **Bandwidth** in the section head: the speeds of all running downloads
+    added up ("Bandwidth: 4.8 MB/s"). Until a speed is known, the head counts
+    the running installs instead;
+  - the platform the download is for ("Windows" or "macOS", the OS the
+    launcher runs on) and a speed graph of the last twelve speeds, drawn
+    once two are known;
+  - **Pause** (then **Resume**) and **Cancel** while the download runs. The
+    engine acts at its next downloaded chunk: a paused download says
+    "Paused" and shows no time left; a cancelled one is deleted and its app
+    goes back to its **Install** or **Update** button. Auto-update does not
+    start a cancelled update again until the launcher restarts. Once the
+    download is over (verifying, installing), the engine refuses both, so
+    the buttons are gone; when it refuses, a message says why.
 - **Pending Updates.** Each installed app with a newer version in its release
   manifest: installed and new version, and an **Update** button. It runs the
   same install engine as Update on the card, with the same progress, failure
   and Retry states. Until the engine reports its first step, the button says
   **Queued**; from then on, the app is listed under Active Downloads. The
   card also shows the download size and "Released … ago" when the release
-  manifest gives them (see below).
+  manifest gives them (see below). **View Changelog** opens the release
+  notes under the card, one point per line, and closes them again. They are
+  read with the engine's `release_notes` command from the same release
+  manifest the install uses (`releaseNotes` in `latest.yml`, `notes` in
+  NovaProxy's and NovaQuire's manifest and NovaKey's `latest.json`), only
+  when the changelog is first opened, so start and first paint are not
+  touched. The panel says when the release has no notes, or why they could
+  not be read; a failed read is tried again the next time it is opened.
 - **Installed & Up-to-Date.** The other installed apps, with their version.
   An app whose installed version and latest version were both read by the
   last check says "Checked … ago", and the section counts those apps as
@@ -458,11 +487,8 @@ no size is shown. `latest.json` (NovaKey) and Sparkle appcasts are not read
 for either. Neither is cached: they show once the manifests are read after
 start.
 
-Still missing from the design: **Pause** and **Cancel** on an active
-download (the install engine has no command for them), download speed, MB
-done and time left, the speed graph and the platform label (the engine
-reports only a percent), and **View Changelog** (no source of release notes
-exists in novasuite or the manifests).
+The new parts take their colours from the theme variables only, so they
+follow the dark and light theme like the rest of the page.
 
 ## Auto-update
 
