@@ -813,6 +813,170 @@ main > * + * {
   background: var(--warn);
 }
 
+/* News & Changelog (NOV-116, Stitch nova_suite_launcher_news_changelog). Theme
+   variables only, so dark and light both apply. */
+.news-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.news-head h1 {
+  margin: 0.25rem 0;
+  color: var(--text);
+  font: 600 32px/40px var(--font-head);
+  letter-spacing: -0.015em;
+}
+
+.news-head p {
+  margin: 0;
+  max-width: 36rem;
+}
+
+.news-feature,
+.news-release,
+.news-repo,
+.news-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.news-feature {
+  margin-bottom: 2rem;
+  padding: 2rem;
+}
+
+.news-feature h2 {
+  margin: 0;
+  color: var(--text);
+  font: 700 40px/48px var(--font-head);
+  letter-spacing: -0.02em;
+}
+
+.news-feature p {
+  margin: 0;
+  max-width: 40rem;
+}
+
+.news-feature .home-soon {
+  margin-left: 0;
+}
+
+.news-lead {
+  color: var(--accent);
+  font: 600 18px/26px var(--font-head);
+}
+
+.news-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 2rem;
+  align-items: start;
+}
+
+.news-feed,
+.news-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.news-card-head,
+.news-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.news-title {
+  gap: 0.5rem;
+}
+
+.news-card-head .app-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.news-card-head h3 {
+  margin: 0;
+  color: var(--text);
+  font: 600 18px/26px var(--font-head);
+}
+
+.news-card-head p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.news-release .dl-changelog-body,
+.news-release > p,
+.news-repo > p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.news-tag {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--versions-bg);
+  color: var(--accent);
+  font: 500 11px/14px var(--font-mono);
+}
+
+.news-link {
+  color: var(--muted);
+  font: 500 11px/14px var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.news-side .news-panel p {
+  margin: 0;
+}
+
+.news-big {
+  color: var(--text);
+  font: 600 32px/40px var(--font-head);
+}
+
+.news-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.news-stats div {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--chip);
+}
+
+.news-stats strong {
+  color: var(--text);
+  font: 600 18px/26px var(--font-head);
+}
+
+.news-stats .accent {
+  color: var(--accent);
+}
+
+.news-stats span {
+  color: var(--muted);
+  font: 500 11px/14px var(--font-mono);
+}
+
 /* Downloads & Updates (Stitch nova_suite_launcher_downloads_updates) */
 .dl-summary {
   display: flex;
@@ -1183,7 +1347,8 @@ main > * + * {
 
 @media (max-width: 1100px) {
   .home-grid,
-  .home-split {
+  .home-split,
+  .news-grid {
     grid-template-columns: 1fr;
   }
 }

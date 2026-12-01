@@ -16,6 +16,7 @@ export default {
   "products": [
     {
       "slug": "novapad",
+      "repo": "novapad",
       "name": "NovaPad",
       "group": "dev",
       "badge": null,
@@ -68,6 +69,7 @@ export default {
     },
     {
       "slug": "lumia",
+      "repo": "lumia",
       "name": "Lumia",
       "group": "everyday",
       "badge": null,
@@ -115,6 +117,7 @@ export default {
     },
     {
       "slug": "novafinder",
+      "repo": "NovaFinder",
       "name": "NovaFinder",
       "group": "everyday",
       "badge": "Beta",
@@ -153,6 +156,7 @@ export default {
     },
     {
       "slug": "novagitx",
+      "repo": "novagitx",
       "name": "NovaGitX",
       "group": "dev",
       "badge": null,
@@ -200,6 +204,7 @@ export default {
     },
     {
       "slug": "novaclipboard",
+      "repo": "NovaClipboard",
       "name": "NovaClipboard",
       "group": "everyday",
       "badge": null,
@@ -238,6 +243,7 @@ export default {
     },
     {
       "slug": "novakey",
+      "repo": "novakey",
       "name": "NovaKey",
       "group": "everyday",
       "badge": null,
@@ -281,6 +287,7 @@ export default {
     },
     {
       "slug": "nmtr",
+      "repo": "nmtr",
       "name": "nmtr",
       "group": "dev",
       "badge": null,
@@ -328,6 +335,7 @@ export default {
     },
     {
       "slug": "novaproxy",
+      "repo": "novaproxy",
       "name": "NovaProxy",
       "group": "dev",
       "badge": null,
@@ -375,6 +383,7 @@ export default {
     },
     {
       "slug": "novapdf",
+      "repo": "novapdf",
       "name": "NovaQuire",
       "group": "everyday",
       "badge": null,
@@ -422,6 +431,7 @@ export default {
     },
     {
       "slug": "cirrus",
+      "repo": "novacirrus",
       "name": "Nova Cirrus",
       "group": "everyday",
       "badge": "Soon",
