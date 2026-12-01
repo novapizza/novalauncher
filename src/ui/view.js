@@ -138,17 +138,28 @@ function canLaunch(p, platform) {
 const installStateApplies = (install, outdated) =>
   isInProgress(install) || install.state === "done" || (install.state === "error" && install.update && outdated);
 
+const own = (map, slug) => (Object.hasOwn(map, slug) ? map[slug] : null);
+
+// Installed, released, and the catalog has a newer version than the one installed.
+const isOutdated = (p, versions, installed) =>
+  Boolean(own(installed, p.slug)) && isReleased(p) && isNewerVersion(own(versions, p.slug), installed[p.slug].version);
+
+// Slugs of the installed apps an update is available for, in catalog order.
+export function findUpdates(products, versions, installed) {
+  return products.filter((p) => isOutdated(p, versions, installed)).map((p) => p.slug);
+}
+
 function renderCard(p, versions, installed, installs, platform) {
-  const app = Object.hasOwn(installed, p.slug) ? installed[p.slug] : null;
+  const app = own(installed, p.slug);
   const [statusText, statusClass] = status(p, versions);
   const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
   const noLaunch =
     p.launch.status === "missing" && !app
       ? `<span class="no-launch" title="${esc(NO_LAUNCH_DATA)}">No launch data</span>`
       : "";
-  const latest = Object.hasOwn(versions, p.slug) ? versions[p.slug] : null;
-  const outdated = app && isReleased(p) && isNewerVersion(latest, app.version);
-  const install = Object.hasOwn(installs, p.slug) ? installs[p.slug] : null;
+  const latest = own(versions, p.slug);
+  const outdated = isOutdated(p, versions, installed);
+  const install = own(installs, p.slug);
   let action = "";
   if (!app) {
     action = isReleased(p)
@@ -264,22 +275,100 @@ function renderHome({ snapshot }) {
   );
 }
 
-function renderDownloads({ snapshot, versions }) {
-  const rows = snapshot.products
-    .filter(isReleased)
+// The design's Update button is the filled accent one; the engine and its states are the card's.
+const PAGE_UPDATE = { ...UPDATE, style: "btn-primary" };
+
+const clock = (date) => [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+
+function sectionHead(number, eyebrow, title, count) {
+  return (
+    `<div class="section-head"><div><span class="eyebrow">${number} / ${eyebrow}</span><h2>${title}</h2></div>` +
+    `<span class="count">${count}</span></div>`
+  );
+}
+
+function versionText(version) {
+  return version ? `v${esc(version)}` : "Version unknown";
+}
+
+// checking: installed apps and latest versions are still being looked up after
+// first paint; until then the page shows the cached state. checkedAt: when the
+// last lookup finished.
+function renderDownloads({ snapshot, versions, installed = {}, installs = {}, checking = false, checkedAt = null }) {
+  const released = snapshot.products.filter(isReleased);
+  const running = released.filter((p) => isInProgress(own(installs, p.slug)));
+  const updates = new Set(findUpdates(released, versions, installed));
+  const pending = released.filter((p) => updates.has(p.slug) && !isInProgress(own(installs, p.slug)));
+  const current = snapshot.products.filter((p) => own(installed, p.slug) && !updates.has(p.slug));
+
+  let title = "All apps up to date";
+  if (updates.size) title = `${plural(updates.size, "Update")} Available`;
+  const activeChip = running.length ? `<span class="dl-chip">${plural(running.length, "active download")}</span>` : "";
+  let checked = "";
+  if (checking) checked = " Checking for updates…";
+  else if (checkedAt) checked = ` Last checked <span class="mono">${clock(checkedAt)}</span>`;
+  const updateAll = pending.length
+    ? `<button class="btn btn-primary" type="button" data-action="update-all">Update All</button>`
+    : "";
+  const summary =
+    `<section class="dl-summary"><div class="dl-summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v10m-4-4l4 4 4-4M5 19h14" /></svg></div>` +
+    `<div class="dl-summary-text"><div class="dl-title-row"><h1>${title}</h1>${activeChip}</div>` +
+    `<p class="muted">Keep your Nova Suite tools sharp.${checked}</p></div>${updateAll}</section>`;
+
+  const activeRows = running
+    .map((p) => {
+      const install = installs[p.slug];
+      const latest = own(versions, p.slug);
+      return (
+        `<div class="dl-active" data-slug="${esc(p.slug)}">${renderIcon(p)}` +
+        `<div class="row-text"><strong>${esc(p.name)}${latest ? ` v${esc(latest)}` : ""}</strong><span class="muted">${esc(p.short)}</span></div>` +
+        `<div class="dl-progress">${installAction(p, install, install.update ? UPDATE : INSTALL)}</div></div>`
+      );
+    })
+    .join("");
+  const active =
+    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", `${running.length} running`)}` +
+    (activeRows ? `<div class="dl-list">${activeRows}</div>` : `<div class="empty-state">Nothing is downloading.</div>`) +
+    `</section>`;
+
+  const pendingCards = pending
+    .map((p) => {
+      const install = own(installs, p.slug);
+      const action =
+        install && installStateApplies(install, true)
+          ? installAction(p, install, install.update ? PAGE_UPDATE : INSTALL)
+          : installButton(p.slug, "Update", PAGE_UPDATE);
+      return (
+        `<article class="dl-card" data-slug="${esc(p.slug)}"><div class="card-top">${renderIcon(p)}` +
+        `<div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div></div>` +
+        `<div class="dl-versions"><span class="mono">${versionText(installed[p.slug].version)}</span><span aria-label="to">→</span>` +
+        `<span class="mono dl-new">${versionText(versions[p.slug])}</span></div>` +
+        `<p class="short">${esc(p.short)}</p><div class="card-foot">${action}</div></article>`
+      );
+    })
+    .join("");
+  const pendingSection =
+    `<section class="app-section" data-section="pending">${sectionHead("02", "Updates", "Pending Updates", `${pending.length} ready`)}` +
+    (pendingCards ? `<div class="dl-grid">${pendingCards}</div>` : `<div class="empty-state">Every installed app is up to date.</div>`) +
+    `</section>`;
+
+  const currentRows = current
     .map(
       (p) =>
-        `<div class="row">${renderIcon(p)}<div class="row-text"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.blurb)}</span></div>` +
-        `<span class="mono">${versions[p.slug] ? `v${esc(versions[p.slug])}` : "not checked yet"}</span></div>`,
+        `<div class="dl-row" data-slug="${esc(p.slug)}">${renderIcon(p)}` +
+        `<div class="row-text"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.blurb)}</span></div>` +
+        `<span class="mono">${versionText(installed[p.slug].version)}</span></div>`,
     )
     .join("");
-  return (
-    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">01 / Downloads &amp; updates</span><h2>Updates</h2></div></div>` +
-    `<div class="empty-state">Updates need each app's installed version. Installed apps can't be found yet: ${esc(NO_LAUNCH_DATA)}.</div></section>` +
-    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">02 / Latest releases</span><h2>Latest versions</h2></div></div>` +
-    `<div class="row-grid">${rows}</div></section>` +
-    footer()
-  );
+  const currentSection =
+    `<section class="app-section" data-section="current">${sectionHead("03", "Installed", "Installed &amp; Up-to-Date", plural(current.length, "app"))}` +
+    (currentRows
+      ? `<div class="row-grid">${currentRows}</div>`
+      : `<div class="empty-state">No installed Nova apps were found on this computer. ` +
+        `<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps</button></div>`) +
+    `</section>`;
+
+  return summary + active + pendingSection + currentSection + footer();
 }
 
 function renderNews() {

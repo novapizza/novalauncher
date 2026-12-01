@@ -404,3 +404,26 @@ installed and keeps its Install button, even when installed. Matching on the
 display name instead would be a guess, so it is not done. It shows as
 installed once novasuite adds its `launch.windows` ids and `npm run sync` is
 run.
+
+## Downloads & Updates page
+
+The **Downloads & Updates** item in the sidebar (NOV-095) shows, from the
+same catalog, installed-app lookup and install engine as the cards:
+
+- **Summary.** How many updates are available (also shown as a badge on the
+  sidebar item), how many installs or updates are running, and when the last
+  check finished. Until the first lookup of installed apps and latest
+  versions after start has ended, it says "Checking for updates…" and shows
+  the cached state. **Update All** starts an update of every out-of-date app
+  that is not already updating.
+- **Active Downloads.** Each install or update that is running, with the
+  same progress bar and steps as its card.
+- **Pending Updates.** Each installed app with a newer version in its release
+  manifest: installed and new version, and an **Update** button. It runs the
+  same install engine as Update on the card, with the same progress, failure
+  and Retry states; while it runs, the app is listed under Active Downloads.
+- **Installed & Up-to-Date.** The other installed apps, with their version.
+  When no Nova app is found, the page says so and links to All Apps.
+
+Download size, release dates, release notes, pausing and cancelling are not
+shown: neither novasuite nor the install engine provides them.
