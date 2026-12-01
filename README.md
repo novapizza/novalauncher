@@ -102,6 +102,26 @@ checks it matches the set), so nothing is fetched and the icons are in the
 first frame. Buttons that only report a state (Installing…, Updating…,
 Queued, Updating All…, Coming soon) have no icon.
 
+## Window background
+
+Each theme has a background of its own behind the content area (NOV-136),
+taken from the hero of the novasuite home page. The colours come from the
+Stitch design systems.
+
+- **Dark:** novasuite's night sky. A violet glow (`#2b1f50`) fades through
+  obsidian (`#120f1c`) into the deep void (`#07060b`). Over it lie a faint
+  lavender and cyan milky-way band and two tiles of dim stars.
+- **Light:** novasuite's daylight paper. Its 26px dot grid and warm amber glow
+  sit on the Stitch alabaster canvas (`#f8f8fa`), with a faint glow in the
+  Stitch violet.
+
+Both are CSS gradients in `--bg-art` in `src/ui/app.css`: no image and nothing
+to fetch, so they are painted with the first frame. The sidebar, cards and
+chips stay solid. Text drawn straight on the background (`--text`, `--muted`,
+`--accent`, and the icons that take these colours) keeps at least 4.5:1
+contrast at every point, stars and dots included. `app-css.test.js` checks
+this.
+
 ## Measuring startup time
 
 ```sh
