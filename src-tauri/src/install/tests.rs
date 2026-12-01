@@ -1,10 +1,14 @@
 //! Install engine tests. The OS is replaced by `Fake`, so no test downloads,
 //! runs an installer, checks a real signature or mounts a disk image.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use reqwest::Url;
@@ -125,6 +129,11 @@ struct Fake {
     payload: Vec<u8>,
     download_error: Option<String>,
     chunks: Vec<(u64, Option<u64>)>,
+    /// Milliseconds since the start at which each chunk arrives; the clock
+    /// stays where it is for chunks without a time.
+    chunk_times: Vec<u64>,
+    clock_start: Instant,
+    clock: Cell<u64>,
     authenticode: Result<(), String>,
     /// When set, the signer a trusted signature names: `verify_authenticode`
     /// then runs the real `check_signer` instead of returning `authenticode`.
@@ -155,6 +164,9 @@ impl Fake {
             payload: PAYLOAD.to_vec(),
             download_error: None,
             chunks: Vec::new(),
+            chunk_times: Vec::new(),
+            clock_start: Instant::now(),
+            clock: Cell::new(0),
             authenticode: Ok(()),
             signer: None,
             run_result: Ok(()),
@@ -219,18 +231,28 @@ impl System for Fake {
         url: &Url,
         dest: &Path,
         _max_bytes: u64,
-        progress: &mut dyn FnMut(u64, Option<u64>),
+        progress: &mut dyn FnMut(u64, Option<u64>) -> ControlFlow<()>,
     ) -> Result<(), String> {
         self.log(format!("download {url}"));
         if let Some(error) = &self.download_error {
             write_file(dest, b"partial");
             return Err(error.clone());
         }
-        for &(done, total) in &self.chunks {
-            progress(done, total);
+        for (i, &(done, total)) in self.chunks.iter().enumerate() {
+            if let Some(&at) = self.chunk_times.get(i) {
+                self.clock.set(at);
+            }
+            if progress(done, total).is_break() {
+                write_file(dest, b"partial");
+                return Err("stopped".into());
+            }
         }
         write_file(dest, &self.payload);
         Ok(())
+    }
+
+    fn now(&self) -> Instant {
+        self.clock_start + Duration::from_millis(self.clock.get())
     }
 
     fn temp_root(&self) -> PathBuf {
@@ -321,21 +343,33 @@ fn nsis_fake() -> Fake {
     Fake::new(windows_yml("NovaPad-Setup-1.6.18.exe", &sha512_b64(PAYLOAD)))
 }
 
+fn downloading(percent: Option<u8>, downloaded: u64, total: Option<u64>, bytes_per_second: Option<u64>) -> Progress {
+    Progress::Downloading { percent, downloaded, total, bytes_per_second }
+}
+
 // ---- Event contract ----
 
 #[test]
 fn progress_payload_names_the_product_and_state() {
     assert_eq!(
-        Progress::Downloading { percent: Some(42) }.payload("novapad"),
-        serde_json::json!({"productId": "novapad", "state": "downloading", "percent": 42})
+        downloading(Some(42), 8_820_000, Some(21_000_000), None).payload("novapad"),
+        serde_json::json!({
+            "productId": "novapad", "state": "downloading", "percent": 42,
+            "downloadedBytes": 8_820_000, "totalBytes": 21_000_000, "bytesPerSecond": null
+        })
     );
     assert_eq!(
-        Progress::Downloading { percent: None }.payload("novapad"),
-        serde_json::json!({"productId": "novapad", "state": "downloading", "percent": null})
+        downloading(None, 14_200_000, None, Some(4_800_000)).payload("novapad"),
+        serde_json::json!({
+            "productId": "novapad", "state": "downloading", "percent": null,
+            "downloadedBytes": 14_200_000, "totalBytes": null, "bytesPerSecond": 4_800_000
+        })
     );
     for (progress, state) in [
         (Progress::Verifying, "verifying"),
         (Progress::Installing, "installing"),
+        (Progress::Paused, "paused"),
+        (Progress::Cancelled, "cancelled"),
         (Progress::Done, "done"),
     ] {
         assert_eq!(progress.payload("nmtr"), serde_json::json!({"productId": "nmtr", "state": state}));
@@ -936,10 +970,10 @@ fn reports_download_percent_then_verifying_installing_and_done() {
     assert_eq!(
         events,
         vec![
-            Progress::Downloading { percent: Some(0) },
-            Progress::Downloading { percent: Some(25) },
-            Progress::Downloading { percent: Some(50) },
-            Progress::Downloading { percent: Some(100) },
+            downloading(Some(0), 0, Some(4), None),
+            downloading(Some(25), 1, Some(4), None),
+            downloading(Some(50), 2, Some(4), None),
+            downloading(Some(100), 4, Some(4), None),
             Progress::Verifying,
             Progress::Installing,
             Progress::Done,
@@ -952,8 +986,334 @@ fn reports_downloading_without_percent_when_the_size_is_unknown() {
     let mut fake = nsis_fake();
     fake.chunks = vec![(0, None), (3, None), (15, None)];
     let (_, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
-    assert_eq!(events[0], Progress::Downloading { percent: None });
+    assert_eq!(events[0], downloading(None, 0, None, None));
     assert_eq!(events[1], Progress::Verifying);
+}
+
+/// The speed is measured over at least a second, so it is unknown before
+/// that and stays until the next full second has been measured.
+#[test]
+fn reports_bytes_per_second_once_a_second_of_download_has_passed() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, Some(3000)), (1000, Some(3000)), (2000, Some(3000)), (3000, Some(3000))];
+    fake.chunk_times = vec![0, 500, 1000, 1500];
+    let (_, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert_eq!(
+        events[..4],
+        [
+            downloading(Some(0), 0, Some(3000), None),
+            downloading(Some(33), 1000, Some(3000), None),
+            downloading(Some(66), 2000, Some(3000), Some(2000)),
+            downloading(Some(100), 3000, Some(3000), Some(2000)),
+        ]
+    );
+}
+
+/// Without a size the percent never changes, so the bytes and speed still
+/// reach the UI every half second.
+#[test]
+fn reports_bytes_every_half_second_when_the_percent_does_not_change() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, None), (10, None), (20, None), (30, None), (40, None)];
+    fake.chunk_times = vec![0, 200, 600, 900, 1100];
+    let (_, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+    assert_eq!(
+        events[..4],
+        [
+            downloading(None, 0, None, None),
+            downloading(None, 20, None, None),
+            downloading(None, 40, None, Some(36)),
+            Progress::Verifying,
+        ]
+    );
+}
+
+// ---- Pause and cancel ----
+
+#[test]
+fn cancels_a_running_download_and_deletes_it() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, Some(4)), (1, Some(4)), (2, Some(4)), (4, Some(4))];
+    let product = nsis_product();
+    let slug = product.slug;
+    let mut events = Vec::new();
+    let result = run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if events.is_empty() {
+            assert_eq!(cancel(slug), Ok(()));
+        }
+        events.push(progress);
+    });
+    assert_eq!(result, Err(InstallError::Cancelled));
+    assert_eq!(events, vec![downloading(Some(0), 0, Some(4), None), Progress::Cancelled]);
+    assert!(!fake.called("authenticode") && !fake.called("run"), "{:?}", fake.calls());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn cancels_after_the_checks_without_running_the_installer() {
+    let fake = nsis_fake();
+    let product = nsis_product();
+    let slug = product.slug;
+    let mut events = Vec::new();
+    let result = run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if progress == Progress::Verifying {
+            assert_eq!(cancel(slug), Ok(()));
+        }
+        events.push(progress);
+    });
+    assert_eq!(result, Err(InstallError::Cancelled));
+    assert_eq!(events, vec![Progress::Verifying, Progress::Cancelled]);
+    assert!(fake.called("authenticode"), "the checks still run: {:?}", fake.calls());
+    assert!(!fake.called("run"));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn cancels_a_portable_zip_before_it_is_copied_into_programs() {
+    let mut fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
+    fake.zip_files = vec![("NovaKey.exe".into(), b"exe".to_vec())];
+    let product = portable_product();
+    let slug = product.slug;
+    let result = run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if progress == Progress::Verifying {
+            assert_eq!(cancel(slug), Ok(()));
+        }
+    });
+    assert_eq!(result, Err(InstallError::Cancelled));
+    assert!(!fake.programs().join("NovaKey").exists());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn cancels_a_mac_install_before_the_app_is_copied_and_still_detaches() {
+    let fake = mac_fake();
+    let product = mac_product(Some(TEAM_ID));
+    let slug = product.slug;
+    let result = run_install(&[product], slug, Os::Mac, Arch::Arm64, &fake, &mut |progress| {
+        if progress == Progress::Verifying {
+            assert_eq!(cancel(slug), Ok(()));
+        }
+    });
+    assert_eq!(result, Err(InstallError::Cancelled));
+    assert!(!fake.called("copy_app"), "{:?}", fake.calls());
+    assert!(fake.called("detach_dmg"));
+    assert!(entries(&fake.app_dirs[0]).is_empty());
+    assert!(fake.temp_is_empty());
+}
+
+/// A running installer cannot be stopped halfway without leaving a broken
+/// app, so once it has started pause and cancel are refused.
+#[test]
+fn refuses_to_pause_or_cancel_once_the_installer_runs() {
+    let fake = nsis_fake();
+    let product = nsis_product();
+    let slug = product.slug;
+    let mut refused = Vec::new();
+    let result = run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if progress == Progress::Installing {
+            refused.push(cancel(slug));
+            refused.push(pause(slug));
+        }
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(refused, vec![Err(InstallError::Installing(slug.into())), Err(InstallError::Installing(slug.into()))]);
+}
+
+#[test]
+fn refuses_to_pause_resume_or_cancel_a_product_that_is_not_installing() {
+    let slug = unique_slug();
+    assert_eq!(cancel(slug), Err(InstallError::NotRunning(slug.into())));
+    assert_eq!(pause(slug), Err(InstallError::NotRunning(slug.into())));
+    assert_eq!(resume(slug), Err(InstallError::NotRunning(slug.into())));
+    let long = "x".repeat(100);
+    assert_eq!(cancel(&long), Err(InstallError::NotRunning("x".repeat(40))));
+}
+
+#[test]
+fn pauses_the_download_until_resumed_then_carries_on() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, Some(4)), (2, Some(4)), (2, Some(4)), (4, Some(4))];
+    let product = nsis_product();
+    let slug = product.slug;
+    let resumed = Arc::new(AtomicBool::new(false));
+    let mut seen = Vec::new();
+    let result = run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if seen.is_empty() {
+            assert_eq!(pause(slug), Ok(()));
+            let resumed = Arc::clone(&resumed);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                resumed.store(true, Ordering::SeqCst);
+                resume(slug).unwrap();
+            });
+        }
+        seen.push((progress, resumed.load(Ordering::SeqCst)));
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        seen,
+        vec![
+            (downloading(Some(0), 0, Some(4), None), false),
+            (Progress::Paused, false),
+            (downloading(Some(50), 2, Some(4), None), true),
+            (downloading(Some(100), 4, Some(4), None), true),
+            (Progress::Verifying, true),
+            (Progress::Installing, true),
+            (Progress::Done, true),
+        ]
+    );
+}
+
+/// The time spent paused is not counted as download time.
+#[test]
+fn measures_the_speed_again_after_a_pause() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, Some(4000)), (1000, Some(4000)), (2000, Some(4000)), (3000, Some(4000))];
+    fake.chunk_times = vec![0, 1000, 3000, 4000];
+    let product = nsis_product();
+    let slug = product.slug;
+    let mut events = Vec::new();
+    run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if events.len() == 1 {
+            pause(slug).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                resume(slug).unwrap();
+            });
+        }
+        events.push(progress);
+    })
+    .unwrap();
+    assert_eq!(
+        events[..5],
+        [
+            downloading(Some(0), 0, Some(4000), None),
+            downloading(Some(25), 1000, Some(4000), Some(1000)),
+            Progress::Paused,
+            downloading(Some(50), 2000, Some(4000), None),
+            downloading(Some(75), 3000, Some(4000), Some(1000)),
+        ]
+    );
+}
+
+#[test]
+fn cancels_a_paused_download() {
+    let mut fake = nsis_fake();
+    fake.chunks = vec![(0, Some(4)), (2, Some(4)), (4, Some(4))];
+    let product = nsis_product();
+    let slug = product.slug;
+    let mut events = Vec::new();
+    let result = run_install(&[product], slug, Os::Windows, Arch::X64, &fake, &mut |progress| {
+        if events.is_empty() {
+            pause(slug).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                cancel(slug).unwrap();
+            });
+        }
+        events.push(progress);
+    });
+    assert_eq!(result, Err(InstallError::Cancelled));
+    assert_eq!(events, vec![downloading(Some(0), 0, Some(4), None), Progress::Paused, Progress::Cancelled]);
+    assert!(!fake.called("authenticode"));
+    assert!(fake.temp_is_empty());
+}
+
+// ---- Release notes ----
+
+#[test]
+fn reads_release_notes_and_version_from_latest_yml() {
+    let text = "version: 1.9.0\nfiles:\n  - url: NovaGitX-Setup-1.9.0.exe\n    sha512: abc\nreleaseNotes: Adds the rebase timeline.\nreleaseDate: '2026-11-26T10:00:00.000Z'\n";
+    assert_eq!(
+        parse_release_notes(text, ManifestFormat::Yaml),
+        Ok(ReleaseNotes { version: Some("1.9.0".into()), notes: Some("Adds the rebase timeline.".into()) })
+    );
+}
+
+/// electron-builder writes notes of several lines as a YAML block.
+#[test]
+fn reads_release_notes_written_as_a_yaml_block() {
+    let text = "version: 1.9.0\nreleaseNotes: |-\n  - Interactive rebase timeline.\n\n  - Fixed SSH # forwarding.\nreleaseDate: '2026-11-26'\n";
+    assert_eq!(
+        parse_release_notes(text, ManifestFormat::Yaml).unwrap().notes.as_deref(),
+        Some("- Interactive rebase timeline.\n\n- Fixed SSH # forwarding.")
+    );
+}
+
+/// NovaProxy and NovaQuire write `notes:` as a quoted string, escaping `"` and `\`.
+#[test]
+fn reads_quoted_notes_from_a_platforms_yml() {
+    let text = "version: \"2.4.1\"\ntag: \"v2.4.1\"\nnotes: \"Fix \\\"#12\\\" and C:\\\\path\"\nplatforms:\n  windows-x86_64:\n    notes: \"not this\"\n";
+    assert_eq!(
+        parse_release_notes(text, ManifestFormat::Yaml),
+        Ok(ReleaseNotes { version: Some("2.4.1".into()), notes: Some("Fix \"#12\" and C:\\path".into()) })
+    );
+}
+
+#[test]
+fn reads_notes_from_latest_json() {
+    let text = r#"{"version":"0.3.7","notes":"Bug fixes","windows":{"url":"https://r2.test/a.zip"}}"#;
+    assert_eq!(
+        parse_release_notes(text, ManifestFormat::Json),
+        Ok(ReleaseNotes { version: Some("0.3.7".into()), notes: Some("Bug fixes".into()) })
+    );
+}
+
+#[test]
+fn reports_no_notes_when_the_manifest_has_none() {
+    assert_eq!(
+        parse_release_notes(&windows_yml("a.exe", "abc"), ManifestFormat::Yaml),
+        Ok(ReleaseNotes { version: Some("1.6.18".into()), notes: None })
+    );
+    assert_eq!(
+        parse_release_notes(r#"{"version":"0.3.7"}"#, ManifestFormat::Json),
+        Ok(ReleaseNotes { version: Some("0.3.7".into()), notes: None })
+    );
+}
+
+#[test]
+fn refuses_release_notes_from_invalid_json_or_an_appcast() {
+    assert!(matches!(parse_release_notes("{", ManifestFormat::Json), Err(InstallError::Manifest(_))));
+    assert!(matches!(parse_release_notes("[]", ManifestFormat::Json), Err(InstallError::Manifest(_))));
+    assert!(matches!(parse_release_notes("<rss/>", ManifestFormat::Appcast), Err(InstallError::Unsupported(_))));
+}
+
+#[test]
+fn release_notes_payload_has_version_and_notes() {
+    let notes = ReleaseNotes { version: Some("1.9.0".into()), notes: None };
+    assert_eq!(notes.payload(), serde_json::json!({"version": "1.9.0", "notes": null}));
+}
+
+#[test]
+fn fetches_release_notes_from_the_products_manifest_for_this_os() {
+    let fake = Fake::new("version: 1.6.18\nreleaseNotes: Faster search.\n".into());
+    let product = nsis_product();
+    assert_eq!(
+        release_notes(&[product], product.slug, Os::Windows, &fake),
+        Ok(ReleaseNotes { version: Some("1.6.18".into()), notes: Some("Faster search.".into()) })
+    );
+    assert_eq!(fake.calls(), vec![format!("fetch {WIN_MANIFEST}")]);
+}
+
+#[test]
+fn refuses_release_notes_for_an_unknown_product_or_one_without_this_os() {
+    let fake = nsis_fake();
+    let product = nsis_product();
+    assert!(matches!(
+        release_notes(&[product], "../novapad", Os::Windows, &fake),
+        Err(InstallError::UnknownProduct(_))
+    ));
+    assert!(matches!(release_notes(&[product], product.slug, Os::Mac, &fake), Err(InstallError::NoRelease(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn reports_release_notes_that_cannot_be_fetched() {
+    let mut fake = nsis_fake();
+    fake.manifest = Err("HTTP 404".into());
+    let product = nsis_product();
+    let result = release_notes(&[product], product.slug, Os::Windows, &fake);
+    assert!(matches!(result, Err(InstallError::Download(ref message)) if message.contains("HTTP 404")), "{result:?}");
 }
 
 #[test]
