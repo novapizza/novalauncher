@@ -6,15 +6,19 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::Url;
 
 use super::System;
 
 pub struct RealSystem;
+
+/// A download ended because its progress callback asked to stop (cancel).
+const STOPPED: &str = "stopped";
 
 const HDIUTIL: &str = "/usr/bin/hdiutil";
 const DITTO: &str = "/usr/bin/ditto";
@@ -125,7 +129,7 @@ impl System for RealSystem {
         url: &Url,
         dest: &Path,
         max_bytes: u64,
-        progress: &mut dyn FnMut(u64, Option<u64>),
+        progress: &mut dyn FnMut(u64, Option<u64>) -> ControlFlow<()>,
     ) -> Result<(), String> {
         let mut response = get(url, Duration::from_secs(60 * 60))?;
         let total = response.content_length();
@@ -134,7 +138,9 @@ impl System for RealSystem {
         }
         let write_error = |error: std::io::Error| format!("could not write {}: {error}", dest.display());
         let mut file = fs::OpenOptions::new().write(true).create_new(true).open(dest).map_err(write_error)?;
-        progress(0, total);
+        if progress(0, total).is_break() {
+            return Err(STOPPED.into());
+        }
         let mut done = 0u64;
         let mut buffer = vec![0u8; 64 * 1024];
         loop {
@@ -147,9 +153,15 @@ impl System for RealSystem {
                 return Err(format!("larger than {max_bytes} bytes"));
             }
             file.write_all(&buffer[..read]).map_err(write_error)?;
-            progress(done, total);
+            if progress(done, total).is_break() {
+                return Err(STOPPED.into());
+            }
         }
         file.sync_all().map_err(write_error)
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
     }
 
     fn temp_root(&self) -> PathBuf {
