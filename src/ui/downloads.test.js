@@ -100,6 +100,23 @@ test("summary: shows when the last check finished", () => {
   assert.doesNotMatch(html, /Checking for updates/);
 });
 
+test("summary: says the last check failed instead of when it finished", () => {
+  const html = page({ checkedAt: new Date(2026, 11, 1, 9, 5), checkFailed: true });
+
+  assert.match(html, /Last check failed <span class="mono">09:05<\/span>/);
+  assert.doesNotMatch(html, /Last checked/);
+});
+
+test("summary: offers no Update All, and counts none ready, when every pending update has just finished", () => {
+  const done = { state: "done", update: true };
+  const html = page({ installs: { novapad: done, novagitx: done } });
+
+  assert.doesNotMatch(html, /update-all/);
+  assert.match(section(html, "pending"), />0 ready</);
+  assert.match(page({ installs: { novapad: done } }), /data-action="update-all"/);
+  assert.match(section(page({ installs: { novapad: done } }), "pending"), />1 ready</);
+});
+
 test("summary: counts the active downloads", () => {
   assert.doesNotMatch(page(), /active download/);
   assert.match(page({ installs: { lumia: { state: "downloading", percent: 5 } } }), /class="dl-chip">1 active download</);
