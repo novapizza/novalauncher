@@ -1250,6 +1250,16 @@ fn reads_quoted_notes_from_a_platforms_yml() {
     );
 }
 
+/// electron-builder's YAML writer quotes with `'`, doubling a `'` inside.
+#[test]
+fn reads_single_quoted_release_notes() {
+    let text = "version: 1.9.0\nreleaseNotes: 'Fixes: the app''s #1 crash'\n";
+    assert_eq!(
+        parse_release_notes(text, ManifestFormat::Yaml).unwrap().notes.as_deref(),
+        Some("Fixes: the app's #1 crash")
+    );
+}
+
 #[test]
 fn reads_notes_from_latest_json() {
     let text = r#"{"version":"0.3.7","notes":"Bug fixes","windows":{"url":"https://r2.test/a.zip"}}"#;
