@@ -6,6 +6,7 @@ import { WHATS_NEW, findUpdates, renderView, timeAgo } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import {
   createVersionRefresher,
+  createWindowShownHandler,
   loadVersionCache,
   mergeReleases,
   platformFromUserAgent,
@@ -223,11 +224,8 @@ async function refreshLater() {
 
 // The window only hides when closed and the launcher stays in the tray, so the
 // latest versions are read at start and again, at most every 15 minutes, when
-// the window comes back (NOV-106). A later read that fails is only logged.
+// the window comes back (NOV-106; see createWindowShownHandler).
 const versionRefresher = createVersionRefresher(refreshLater);
-function refreshVersionsIfStale() {
-  versionRefresher.refreshIfStale().catch((error) => console.error("novalauncher: version refresh failed", error));
-}
 
 // Installed apps are looked up after first paint (the cached result is in the
 // first frame) and again each time the window comes back, as an app may have
@@ -290,14 +288,11 @@ requestAnimationFrame(() =>
         el.textContent = `${el.dataset.agoLabel} ${timeAgo(new Date(el.dataset.ago), now)}`;
       }
     }, 30_000);
-    window.addEventListener("focus", () => {
-      detectSoon();
-      refreshVersionsIfStale();
-    });
+    const windowShown = createWindowShownHandler({ detect: detectSoon, versionRefresher });
+    window.addEventListener("focus", windowShown);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
-      detectSoon();
-      refreshVersionsIfStale();
+      windowShown();
     });
   }),
 );

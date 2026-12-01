@@ -294,3 +294,68 @@ test("launcher left running: a release published meanwhile turns Launch into Upd
   assert.match(cardOf("novapad"), /Installed · v1\.6\.18<.*data-action="launch"[^>]*>Launch</s);
   assert.match(cardOf("novagitx"), /Available · v1\.0\.3<.*data-action="install"[^>]*>Install</s);
 });
+
+// NOV-120: the same scenario through the handler main.js runs on window focus
+// and visibilitychange. Before NOV-106 that handler only looked up installed
+// apps, so the latest versions stayed as read at start and the card kept Launch.
+// Lets reads the handler started (it does not return them) finish.
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+function trayLauncher() {
+  const installed = { nmtr: { version: "0.1.3", location: "" } };
+  const published = { nmtr: "0.1.3" };
+  const app = { versions: {}, detections: 0, errors: [] };
+  const { clock, reads, refresher } = counted(async () => {
+    app.versions = { ...app.versions, ...published };
+  });
+  app.shown = refresh.createWindowShownHandler({
+    detect: () => app.detections++,
+    versionRefresher: refresher,
+    log: { error: (...args) => app.errors.push(args) },
+  });
+  app.card = () => {
+    const html = renderView("apps", { snapshot: catalog, state: { filter: "all", query: "" }, versions: app.versions, installed, platform: "windows" });
+    const start = html.indexOf('data-slug="nmtr"');
+    return html.slice(start, html.indexOf("</article>", start));
+  };
+  return { app, clock, reads, refresher, published };
+}
+
+test("window shown again: an installed app older than a release published meanwhile shows Update, not Launch", async () => {
+  const { app, clock, reads, refresher, published } = trayLauncher();
+  await refresher.refreshIfStale(); // Start-up read.
+  assert.match(app.card(), /data-action="launch"/);
+
+  published.nmtr = "1.0.6";
+  clock.now = 3 * 60 * MINUTE;
+  app.shown(); // Window shown again from the tray.
+  await settled();
+
+  assert.deepEqual(reads, [0, 3 * 60 * MINUTE], "the handler itself re-read the latest versions");
+  assert.match(app.card(), /Update · v1\.0\.6<.*data-action="update"[^>]*>Update</s);
+  assert.doesNotMatch(app.card(), /data-action="launch"/);
+});
+
+test("window shown again: installed apps are looked up again", () => {
+  const { app } = trayLauncher();
+
+  app.shown();
+
+  assert.equal(app.detections, 1);
+});
+
+test("window shown again: a failed re-read is logged, not thrown", async () => {
+  const errors = [];
+  const shown = refresh.createWindowShownHandler({
+    detect: () => {},
+    versionRefresher: { refreshIfStale: () => Promise.reject(new Error("offline")) },
+    log: { error: (...args) => errors.push(args) },
+  });
+
+  shown();
+  await settled();
+
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][0], "novalauncher: version refresh failed");
+  assert.match(errors[0][1].message, /offline/);
+});
