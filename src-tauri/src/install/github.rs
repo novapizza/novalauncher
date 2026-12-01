@@ -1,4 +1,5 @@
-//! The changelog text of a GitHub release, for View Changelog (NOV-109).
+//! The changelog text of a GitHub release, for View Changelog (NOV-109), and
+//! the release list of a novapizza repo, for the News & Changelog page (NOV-116).
 
 use reqwest::Url;
 
@@ -25,6 +26,12 @@ pub fn release_tags(version: &str, linked_tag: Option<&str>) -> Vec<String> {
     }
 }
 
+/// A GitHub owner or repo name safe to put in an API URL path:
+/// `[A-Za-z0-9._-]`, not empty and not starting with `.`.
+fn is_github_name(text: &str) -> bool {
+    !text.is_empty() && !text.starts_with('.') && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// `owner`, `repo` and tag of a `https://github.com/<owner>/<repo>/releases/tag/<tag>`
 /// link, the `notes` NovaProxy and NovaQuire write (novaproxy
 /// `scripts/write-release-manifest.mjs`). Owner and repo are limited to
@@ -39,14 +46,9 @@ fn release_link(notes: &str) -> Option<(String, String, String)> {
     if !exact {
         return None;
     }
-    let name = |text: &str| {
-        !text.is_empty()
-            && !text.starts_with('.')
-            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    };
     let segments: Vec<&str> = url.path_segments()?.collect();
     match segments.as_slice() {
-        [owner, repo, "releases", "tag", tag] if name(owner) && name(repo) => {
+        [owner, repo, "releases", "tag", tag] if is_github_name(owner) && is_github_name(repo) => {
             Some((owner.to_string(), repo.to_string(), tag.to_string()))
         }
         _ => None,
@@ -70,6 +72,44 @@ pub fn github_changelog(notes: &ReleaseNotes, system: &dyn System) -> Option<Str
     }
     let release: serde_json::Value = serde_json::from_str(&text?).ok()?;
     release.get("body")?.as_str().filter(|body| !body.trim().is_empty()).map(str::to_owned)
+}
+
+/// The GitHub organisation the Nova apps are released from.
+const GITHUB_ORG: &str = "novapizza";
+/// Releases read per repo for the News & Changelog page (NOV-116): enough for
+/// its "shipped in 30 days" count; the page shows the latest few.
+const RELEASES_PER_REPO: u32 = 10;
+
+/// The releases of `novapizza/<repo>`, as GitHub lists them (newest first),
+/// for the News & Changelog page (NOV-116): `[{ tag, publishedAt, body }]`,
+/// `publishedAt` and `body` a string or null. A release without a tag is
+/// left out. Errs, with a message for the page, when `repo` is not a plain
+/// repo name (no request is made), GitHub has no such public repo (404), it
+/// cannot be read, or its answer is not a list.
+pub fn repo_releases(repo: &str, system: &dyn System) -> Result<serde_json::Value, String> {
+    if repo.len() > 100 || !is_github_name(repo) {
+        return Err("refused: not a GitHub repository name".into());
+    }
+    let url = Url::parse(&format!("https://api.github.com/repos/{GITHUB_ORG}/{repo}/releases?per_page={RELEASES_PER_REPO}"))
+        .map_err(|error| error.to_string())?;
+    let text = system
+        .fetch_github(&url, MAX_MANIFEST_BYTES)?
+        .ok_or_else(|| format!("GitHub has no public repository {GITHUB_ORG}/{repo}"))?;
+    let list: Vec<serde_json::Value> =
+        serde_json::from_str(&text).map_err(|_| "GitHub's answer is not a list of releases".to_string())?;
+    let text_of = |release: &serde_json::Value, key: &str| release.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let releases = list
+        .iter()
+        .filter_map(|release| {
+            let tag = text_of(release, "tag_name")?;
+            Some(serde_json::json!({
+                "tag": tag,
+                "publishedAt": text_of(release, "published_at"),
+                "body": text_of(release, "body"),
+            }))
+        })
+        .collect();
+    Ok(serde_json::Value::Array(releases))
 }
 
 /// The `release_notes` command's value: [`ReleaseNotes::payload`] plus

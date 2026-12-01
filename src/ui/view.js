@@ -3,6 +3,7 @@
 // as HTML (NOV-002 "Injection safety").
 import { isNewerVersion } from "./version.js";
 import { releaseBodyHtml } from "./release-body.js";
+import { newsFeed, releasedRepos, shippedWithin } from "./news.js";
 
 const PLATFORM_SHORT = { mac: "Mac", windows: "Win", linux: "Linux", web: "Web" };
 const PLATFORM_FILTERS = [
@@ -560,7 +561,8 @@ const autoUpdateSwitch = (on) =>
 // succeeded; a row is marked checked only if its installed version is known too.
 // releases: download size and release date per slug, from the manifests.
 // autoUpdate: the Settings switch, also shown here; its updates run as Active Downloads.
-// An update the engine has not started on yet ("starting") waits on its card as Queued.
+// An update the engine has not started on yet ("starting") waits on its card as Queued,
+// and is listed under Active Downloads as Starting (NOV-123).
 // changelogs: View Changelog per slug, from changelog.js. platform: this OS, for the
 // active downloads' platform label.
 function renderDownloads({
@@ -581,8 +583,8 @@ function renderDownloads({
   const released = snapshot.products.filter(isReleased);
   const updates = new Set(findUpdates(released, versions, installed));
   const isQueued = (p) => updates.has(p.slug) && own(installs, p.slug)?.state === "starting";
-  const running = released.filter((p) => isInProgress(own(installs, p.slug)) && !isQueued(p));
-  const pending = released.filter((p) => updates.has(p.slug) && !running.includes(p));
+  const running = released.filter((p) => isInProgress(own(installs, p.slug)));
+  const pending = released.filter((p) => updates.has(p.slug) && (!running.includes(p) || isQueued(p)));
   // A just-finished update waits for detection to look again; it cannot be started.
   const startable = pending.filter((p) => own(installs, p.slug)?.state !== "done" && !isQueued(p));
   const updating = released.some((p) => updates.has(p.slug) && isInProgress(own(installs, p.slug)));
@@ -657,10 +659,81 @@ function renderDownloads({
   return summary + active + pendingSection + currentSection + footer();
 }
 
-function renderNews() {
+// The News & Changelog page (NOV-116, Stitch nova_suite_launcher_news_changelog).
+// Its tabs use data-news-filter, so they never change the All Apps filter.
+const NEWS_TABS = [
+  ["all", "All News"],
+  ["releases", "Releases"],
+  ["roadmap", "Roadmap"],
+];
+
+const newsTab = ([id, label], active) =>
+  `<button class="filter-pill" type="button" data-news-filter="${id}" aria-pressed="${active === id}">${label}</button>`;
+
+// An app's icon, name and chips, and the line under them.
+function newsCardHead(p, chips, line) {
   return (
-    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">03 / Dispatch</span><h2>News &amp; Changelog</h2></div></div>` +
-    `<div class="empty-state">novasuite has no changelog data yet, so there is nothing to show here.</div></section>` +
+    `<div class="news-card-head">${renderIcon(p)}<div><div class="news-title"><h3>${esc(p.name)}</h3>${chips}</div>` +
+    `<p class="muted">${line}</p></div></div>`
+  );
+}
+
+// One GitHub release. Its text is untrusted markdown, made safe by releaseBodyHtml.
+function newsReleaseCard({ product: p, release }, now) {
+  const date = release.publishedAt ? ` · ${agoText("Released", new Date(release.publishedAt), now)}` : "";
+  const body = release.body?.trim()
+    ? `<div class="dl-changelog-body">${releaseBodyHtml(release.body)}</div>`
+    : `<p class="muted">This release has no release notes.</p>`;
+  const chips = `<span class="news-tag mono">${esc(release.tag)}</span><span class="chip">Releases</span>`;
+  return (
+    `<article class="news-release" data-slug="${esc(p.slug)}" data-tag="${esc(release.tag)}">` +
+    `${newsCardHead(p, chips, esc(p.blurb) + date)}${body}</article>`
+  );
+}
+
+// A repo whose releases are being read, could not be read or has none. The
+// launcher opens no GitHub links, so the release link is shown as text.
+function newsRepoCard(p, state) {
+  const link = `<span class="news-link mono">${esc(`https://github.com/novapizza/${p.repo}/releases`)}</span>`;
+  let body = `<p class="muted">Loading releases…</p>`;
+  if (state?.state === "error") body = `<p class="install-status error" role="alert">Could not read the releases: ${esc(state.message)}</p>${link}`;
+  else if (state?.state === "ready") body = `<p class="muted">No releases on GitHub yet.</p>${link}`;
+  return `<article class="news-repo" data-slug="${esc(p.slug)}">${newsCardHead(p, "", esc(p.blurb))}${body}</article>`;
+}
+
+// A coming-soon app. The launcher cannot send a subscription, so Notify Me
+// opens the app's novasuite page, as on Home.
+function newsFeature(p) {
+  return (
+    `<section class="news-feature" data-slug="${esc(p.slug)}"><div class="news-title"><span class="home-soon">Coming Soon</span><span class="chip">Roadmap</span></div>` +
+    `<h2>${esc(p.name)}</h2><p class="news-lead">${esc(p.blurb)}</p><p class="muted">${esc(p.short)}</p>` +
+    `<div><button class="btn btn-primary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">Notify Me</button></div></section>`
+  );
+}
+
+// news: per slug, the releases read by news.js; nothing is read before the page is painted.
+function renderNews({ snapshot, state = {}, news = {}, now = new Date() }) {
+  const { products } = snapshot;
+  const filter = state.newsFilter ?? "all";
+  const ready = products.filter(isReleased).length;
+  const feed = newsFeed(products, news);
+  const shown = new Set(feed.map(({ product }) => product.slug));
+  const pending = releasedRepos(products).filter((p) => !shown.has(p.slug));
+  const releases =
+    filter === "roadmap" ? "" : feed.map((item) => newsReleaseCard(item, now)).join("") + pending.map((p) => newsRepoCard(p, own(news, p.slug))).join("");
+  const roadmap = filter === "releases" ? "" : products.filter((p) => !isReleased(p)).map(newsFeature).join("");
+  const side =
+    `<aside class="news-side"><div class="news-panel"><span class="eyebrow">Release Velocity</span>` +
+    `<p><strong class="news-big">${shippedWithin(news, 30, now)}</strong> <span class="muted">shipped builds in 30 days</span></p></div>` +
+    `<div class="news-panel"><span class="eyebrow">Suite Snapshot</span><div class="news-stats">` +
+    `<div><strong>${products.length}</strong><span>Apps</span></div><div><strong class="accent">${ready}</strong><span>Ready</span></div></div>` +
+    `<p class="muted">Releases are read from the novapizza organisation on GitHub.</p></div></aside>`;
+  return (
+    `<section class="news-head"><div><span class="eyebrow">03 / Dispatch · Nova Suite Launcher</span><h1>News &amp; Changelog</h1>` +
+    `<p class="muted">Release notes and roadmap milestones across all ${products.length} Nova Suite apps.</p></div>` +
+    `<div class="filter-bar" role="toolbar" aria-label="Filter news">${NEWS_TABS.map((tab) => newsTab(tab, filter)).join("")}</div></section>` +
+    roadmap +
+    `<div class="news-grid"><div class="news-feed">${releases}</div>${side}</div>` +
     footer()
   );
 }

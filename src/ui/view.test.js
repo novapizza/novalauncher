@@ -466,12 +466,8 @@ test("home shows suite stats and a quick launch with nothing installed", () => {
   assert.match(html, /No installed Nova apps were found on this computer\./);
 });
 
-// The Downloads & Updates page has its own tests (downloads.test.js).
-test("news explains which novasuite data is missing", () => {
-  const opts = { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "system" };
-
-  assert.match(renderView("news", opts), /no changelog/);
-});
+// The Downloads & Updates page and the News & Changelog page have their own
+// tests (downloads.test.js, news.test.js).
 
 test("settings marks the current theme choice", () => {
   const html = renderView("settings", { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "dark" });

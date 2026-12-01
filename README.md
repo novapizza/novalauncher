@@ -468,6 +468,46 @@ The **Home** item in the sidebar follows the Stitch design
 The new parts take their colours from the theme variables only, so they
 follow the dark and light theme.
 
+## News & Changelog page
+
+The **News & Changelog** item in the sidebar follows the Stitch design
+`nova_suite_launcher_news_changelog` (NOV-116). Its content comes from the
+GitHub releases of the apps' repositories in the
+[novapizza](https://github.com/novapizza) organisation:
+
+- **Which repos.** Each released app's `repo` from novasuite's product list
+  (kept in the catalog by `npm run sync`). Nova Cirrus is not released, so its
+  repo is not read. Other repos of the organisation are not shown.
+- **How they are read.** The engine's `github_releases` command asks the
+  GitHub API for the latest 10 releases of `novapizza/<repo>`, with the same
+  call as View Changelog (no token, 8-second limit, 1 MB cap). Only plain repo
+  names (`[A-Za-z0-9._-]`, up to 100 characters, not starting with `.`) are
+  asked for, checked in the catalog and again in the engine.
+- **No delay to first paint.** Nothing is read at start. The page is drawn
+  first, each repo saying "Loading releases…"; the releases are read after
+  that, once per run, and a failed read is tried again the next time the
+  page is shown.
+- **Release cards.** Newest first, at most 3 releases per repo: the app's
+  icon and name, the release tag, "Released … ago" and the release text,
+  shown the same safe way as View Changelog (headings, bullets, bold and
+  inline code; everything else, HTML included, as text; links show their
+  text only).
+- **When a read fails** (rate limit, timeout, a private or missing repo), the
+  card says why and shows the repo's release link
+  (`https://github.com/novapizza/<repo>/releases`) as text; the launcher opens
+  no GitHub links. A repo with no releases says so and shows the same link.
+- **Roadmap.** Each coming-soon app (Nova Cirrus) gets a card with the
+  catalog's text; **Notify Me** opens its novasuite page, as on Home.
+- **Tabs.** All News, Releases and Roadmap. The design's Open Source tab and
+  "% OSS" figure are left out: no data source says which repos are open
+  source.
+- **Sidebar.** Release Velocity counts the releases read that were published
+  in the last 30 days; Suite Snapshot counts the apps and the released apps.
+
+The page takes its colours from the theme variables only, so it follows the
+dark and light theme. Unauthenticated GitHub requests are limited to 60 an
+hour per IP address; one visit asks for each released app's repo once.
+
 ## Downloads & Updates page
 
 The **Downloads & Updates** item in the sidebar (NOV-095) shows, from the
@@ -513,7 +553,8 @@ same catalog, installed-app lookup and install engine as the cards:
   manifest: installed and new version, and an **Update** button. It runs the
   same install engine as Update on the card, with the same progress, failure
   and Retry states. Until the engine reports its first step, the button says
-  **Queued**; from then on, the app is listed under Active Downloads. The
+  **Queued** and the app is already listed under Active Downloads as
+  "Starting…"; from then on, only Active Downloads shows it. The
   card also shows the download size and "Released … ago" when the release
   manifest gives them (see below). **View Changelog** opens the release
   notes under the card, one point per line, and closes them again. They are

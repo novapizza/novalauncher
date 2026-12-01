@@ -14,7 +14,7 @@ use base64::Engine as _;
 use reqwest::Url;
 use sha2::Digest as _;
 
-use super::github::{github_changelog, release_tags};
+use super::github::{github_changelog, release_tags, repo_releases};
 use super::system::{check_signer, check_signing_identity, parse_mount_point};
 use super::*;
 
@@ -1482,6 +1482,80 @@ fn asks_github_nothing_without_a_version_or_notes() {
     assert_eq!(github_changelog(&linked_notes(None, RELEASE_LINK), &fake), None);
     assert_eq!(github_changelog(&ReleaseNotes { version: Some("0.3.0".into()), notes: None }, &fake), None);
     assert!(fake.calls().is_empty());
+}
+
+// The News & Changelog page (NOV-116): the releases of a novapizza repo.
+
+const API_RELEASES: &str = "https://api.github.com/repos/novapizza/novapdf/releases?per_page=10";
+
+#[test]
+fn reads_the_releases_of_a_novapizza_repo_in_the_order_github_lists_them() {
+    let list = serde_json::json!([
+        { "tag_name": "v0.3.0", "published_at": "2026-11-29T12:00:00Z", "body": "- Faster open.", "html_url": "https://github.com/novapizza/novapdf/releases/tag/v0.3.0" },
+        { "tag_name": "v0.2.2", "published_at": "2026-11-01T08:00:00Z", "body": "Renamed to NovaQuire." },
+    ]);
+    let fake = github_fake(vec![(API_RELEASES, Ok(Some(list.to_string())))]);
+    assert_eq!(
+        repo_releases("novapdf", &fake),
+        Ok(serde_json::json!([
+            { "tag": "v0.3.0", "publishedAt": "2026-11-29T12:00:00Z", "body": "- Faster open." },
+            { "tag": "v0.2.2", "publishedAt": "2026-11-01T08:00:00Z", "body": "Renamed to NovaQuire." },
+        ]))
+    );
+    assert_eq!(fake.calls(), vec![format!("github {API_RELEASES}")]);
+}
+
+/// The repo name comes from the webview and becomes part of an API URL path.
+#[test]
+fn asks_github_nothing_for_a_repo_name_that_is_not_a_plain_github_name() {
+    for repo in ["", ".", "..", ".hidden", "nova pdf", "novapdf/../x", "novapdf?x=1", "nova%2fpdf", "novapdf#x", &"x".repeat(101)] {
+        let fake = github_fake(vec![]);
+        assert!(repo_releases(repo, &fake).is_err(), "{repo:?}");
+        assert!(fake.calls().is_empty(), "{repo:?}: {:?}", fake.calls());
+    }
+}
+
+/// A missing or private repo answers 404: the page shows the release link.
+#[test]
+fn says_which_repo_github_does_not_have_when_it_answers_not_found() {
+    let fake = github_fake(vec![]);
+    assert_eq!(repo_releases("novapdf", &fake), Err("GitHub has no public repository novapizza/novapdf".to_string()));
+}
+
+#[test]
+fn passes_on_why_github_could_not_be_read() {
+    let error = "HTTP status client error (403 Forbidden) for url (https://api.github.com/...)";
+    let fake = github_fake(vec![(API_RELEASES, Err(error.into()))]);
+    assert_eq!(repo_releases("novapdf", &fake), Err(error.to_string()));
+}
+
+#[test]
+fn refuses_an_answer_that_is_not_a_list_of_releases() {
+    for answer in ["<html>", r#"{"message":"Moved"}"#, "null"] {
+        let fake = github_fake(vec![(API_RELEASES, Ok(Some(answer.into())))]);
+        assert_eq!(repo_releases("novapdf", &fake), Err("GitHub's answer is not a list of releases".to_string()), "{answer}");
+    }
+}
+
+/// Fields GitHub leaves out or sends in another type are null; a release
+/// without a tag cannot be named, so it is left out.
+#[test]
+fn keeps_only_releases_with_a_tag_and_nulls_missing_fields() {
+    let list = serde_json::json!([
+        { "tag_name": "v0.3.0", "published_at": null, "body": null },
+        { "tag_name": 3, "body": "no tag" },
+        { "body": "no tag either" },
+        "not a release",
+        { "tag_name": "v0.1.0", "published_at": 17, "body": ["x"] },
+    ]);
+    let fake = github_fake(vec![(API_RELEASES, Ok(Some(list.to_string())))]);
+    assert_eq!(
+        repo_releases("novapdf", &fake),
+        Ok(serde_json::json!([
+            { "tag": "v0.3.0", "publishedAt": null, "body": null },
+            { "tag": "v0.1.0", "publishedAt": null, "body": null },
+        ]))
+    );
 }
 
 #[test]

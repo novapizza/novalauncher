@@ -50,7 +50,26 @@ test("maps novasuite display fields in novasuite order and drops the rest", () =
     ],
   );
   assert.equal("long" in catalog[0], false);
-  assert.equal("repo" in catalog[0], false);
+});
+
+// The News & Changelog page (NOV-116) reads the releases of each app's
+// repo in the novapizza GitHub organisation.
+test("keeps the novapizza GitHub repo of each product", () => {
+  const catalog = toCatalog([product({ repo: "novapad" }), product({ slug: "finder", repo: "NovaFinder" })]);
+
+  assert.deepEqual(
+    catalog.map((p) => p.repo),
+    ["novapad", "NovaFinder"],
+  );
+});
+
+// The repo name becomes part of a GitHub API URL path.
+test("drops a repo that is not a plain GitHub repository name", () => {
+  for (const repo of [undefined, "", ".hidden", "..", "nova pad", "novapad/../x", "nova%2fpad", "x".repeat(101), 42]) {
+    const [entry] = toCatalog([product({ repo })]);
+
+    assert.equal(entry.repo, null, String(repo));
+  }
 });
 
 test("marks launch data as missing because novasuite has none yet (gap G1/G2)", () => {

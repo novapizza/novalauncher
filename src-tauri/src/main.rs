@@ -316,6 +316,18 @@ async fn release_notes(product_id: String) -> Result<serde_json::Value, String> 
     .map_err(|error| error.to_string())
 }
 
+/// The GitHub releases of a novapizza repo, for the News & Changelog page
+/// (NOV-116): `invoke('github_releases', { repo })` resolves to `[{ tag,
+/// publishedAt, body }]` and rejects with a message. Only plain repo names
+/// are asked for (see `install::repo_releases`). On a blocking thread, as it
+/// fetches from GitHub.
+#[tauri::command]
+async fn github_releases(repo: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || install::repo_releases(&repo, &install::RealSystem))
+        .await
+        .map_err(|error| format!("reading releases stopped unexpectedly: {error}"))?
+}
+
 /// Opens an installed Nova product (NOV-081). Contract, for the UI:
 /// `invoke('launch_product', { productId })` resolves once the OS has been
 /// asked to start the app and rejects with a message. Only slugs in
@@ -458,6 +470,7 @@ fn main() {
             pause_install,
             resume_install,
             release_notes,
+            github_releases,
             launch_product
         ])
         .run(tauri::generate_context!())
