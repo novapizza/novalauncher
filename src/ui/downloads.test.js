@@ -1,7 +1,7 @@
 // Downloads & Updates page (NOV-095, Stitch nova_suite_launcher_downloads_updates).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as view from "./view.js";
 import { createChangelogs } from "./changelog.js";
 import { createInstaller } from "./install.js";
@@ -785,4 +785,83 @@ test("the page and the nav badge take their colours from both themes", () => {
       for (const theme of ["dark", "light"]) assert.ok(themeVars(theme).includes(name), `${theme} theme sets ${name}`);
     }
   }
+});
+
+// NOV-133: in the real app the engine's install-progress events never reached
+// the page. Tauri 2 refuses a core command such as plugin:event|listen unless a
+// capability in src-tauri/capabilities grants it to the window, and the app had
+// none, so listen() rejected with "Command plugin:event|listen not allowed by
+// ACL" and every download stayed at "Starting…" with "Bandwidth: --".
+
+const tauriDir = new URL("../../src-tauri/", import.meta.url);
+
+// The permissions the app's capability files grant to its main window (the
+// window tauri.conf.json declares, labelled "main" when it sets no label).
+function grantedToMainWindow() {
+  const config = JSON.parse(readFileSync(new URL("tauri.conf.json", tauriDir), "utf8"));
+  const label = config.app.windows[0].label ?? "main";
+  const folder = new URL("capabilities/", tauriDir);
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder)
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => JSON.parse(readFileSync(new URL(name, folder), "utf8")))
+    .filter((capability) => capability.windows?.includes(label) || capability.windows?.includes("*"))
+    .flatMap((capability) => capability.permissions ?? []);
+}
+
+// window.__TAURI__.event.listen as the app's own capabilities let it work:
+// refused as Tauri refuses it unless the main window may listen to events.
+function tauriListen() {
+  const granted = grantedToMainWindow();
+  const allowed = granted.includes("core:event:allow-listen") || granted.includes("core:event:default");
+  return async (event, handler) => {
+    if (!allowed) throw "Command plugin:event|listen not allowed by ACL";
+    tauriListen.emit = (payload) => handler({ event, payload });
+    return () => {};
+  };
+}
+
+test("NOV-133: the app's capabilities let the main window listen to and stop listening to install progress", () => {
+  const granted = grantedToMainWindow();
+
+  assert.ok(granted.includes("core:event:allow-listen") || granted.includes("core:event:default"), "listen granted");
+  assert.ok(granted.includes("core:event:allow-unlisten") || granted.includes("core:event:default"), "unlisten granted");
+});
+
+async function engineRun() {
+  tauriListen.emit = undefined;
+  const installer = createInstaller({
+    invoke: () => new Promise(() => {}), // The engine is still downloading.
+    listen: tauriListen(),
+    onChange: () => {},
+    onInstalled: () => {},
+  });
+  installer.install("lumia");
+  await tick();
+  const emit = (payload) => tauriListen.emit?.({ productId: "lumia", state: "downloading", ...payload });
+  return { emit, now: () => section(page({ installs: installer.states() }), "active") };
+}
+
+test("NOV-133: engine progress reaches the active card: percent, MB, speed graph and time left", async () => {
+  const { emit, now } = await engineRun();
+
+  emit({ percent: 40, downloadedBytes: 8_400_000, totalBytes: 21_000_000, bytesPerSecond: 4_200_000 });
+  emit({ percent: 68, downloadedBytes: 14_200_000, totalBytes: 21_000_000, bytesPerSecond: 4_800_000 });
+  const row = activeRow(now(), "lumia");
+
+  assert.match(row, /class="install-status"[^>]*>Downloading 68% · 14\.2 MB \/ 21\.0 MB</);
+  assert.match(row, /<progress class="install-progress" max="100" value="68"/);
+  assert.match(row, /<span class="dl-eta">~2s remaining<\/span>/);
+  assert.match(row, /<svg class="dl-spark"/);
+});
+
+test("NOV-133: Bandwidth shows the engine's speed once measured, and -- during the first second", async () => {
+  const { emit, now } = await engineRun();
+
+  emit({ percent: 2, downloadedBytes: 420_000, totalBytes: 21_000_000, bytesPerSecond: null });
+  assert.match(now(), /<span class="count">Bandwidth: --<\/span>/);
+  assert.match(activeRow(now(), "lumia"), /Downloading 2% · 420 KB \/ 21\.0 MB</);
+
+  emit({ percent: 23, downloadedBytes: 4_830_000, totalBytes: 21_000_000, bytesPerSecond: 4_800_000 });
+  assert.match(now(), /<span class="count">Bandwidth: 4\.8 MB\/s<\/span>/);
 });
