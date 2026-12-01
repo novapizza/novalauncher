@@ -7,6 +7,7 @@ import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import {
   createVersionRefresher,
   loadVersionCache,
+  mergeReleases,
   platformFromUserAgent,
   readCappedText,
   refreshManifests,
@@ -199,7 +200,7 @@ async function refreshLater() {
   if (!platform) return { ok: true, read: [] };
   const { versions: fresh, releases: read, failed } = await refreshManifests(catalog.products, { platform, fetchText });
   if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));
-  releases = read;
+  releases = mergeReleases(releases, { versions: fresh, releases: read });
   if (Object.keys(fresh).length > 0) {
     versions = { ...versions, ...fresh };
     saveVersionCache(storage, versions);
