@@ -7,6 +7,7 @@ import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshManifests, saveVersionCache } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
+import { createChangelogs } from "./changelog.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
@@ -32,6 +33,8 @@ let verified = [];
 let releases = {};
 // Nothing is listened to or asked of the shell until Install is pressed.
 const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
+// Release notes are read only when View Changelog is pressed.
+const changelogs = createChangelogs({ invoke, onChange: () => render() });
 
 function openStorage() {
   try {
@@ -55,6 +58,7 @@ function render() {
     versions,
     installed,
     installs: installer.states(),
+    changelogs: changelogs.states(),
     platform,
     checking,
     checkedAt,
@@ -87,6 +91,8 @@ function go(view) {
   main.scrollTop = 0;
 }
 
+const DOWNLOAD_CONTROLS = new Set(["pause", "resume", "cancel"]);
+
 document.addEventListener("click", (event) => {
   const target = event.target.closest("[data-view], [data-nav], [data-filter], [data-action]");
   if (!target) return;
@@ -109,6 +115,16 @@ document.addEventListener("click", (event) => {
     }
     return;
   }
+  // Pause, Resume and Cancel on an active download; the engine may refuse,
+  // for example once the installer runs, and says why.
+  const action = target.dataset.action;
+  if (DOWNLOAD_CONTROLS.has(action)) {
+    return installer[action](target.dataset.slug).catch((error) => {
+      console.error(`novalauncher: ${action} failed`, error);
+      showToast(`Could not ${action} the download: ${error.message}`);
+    });
+  }
+  if (target.dataset.action === "changelog") return changelogs.toggle(target.dataset.slug);
   if (target.dataset.action === "launch") {
     invoke("launch_product", { productId: target.dataset.slug }).catch((error) => {
       console.error("novalauncher: launch_product failed", error);

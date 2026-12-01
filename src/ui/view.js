@@ -86,7 +86,13 @@ function updatePill(app, latest) {
   return `<span class="status-pill update" title="${esc(installedText)}">${esc(`Update · v${latest}`)}</span>`;
 }
 
-const INSTALL_STEPS = { starting: "Starting", downloading: "Downloading", verifying: "Verifying", installing: "Installing" };
+const INSTALL_STEPS = {
+  starting: "Starting",
+  downloading: "Downloading",
+  paused: "Paused",
+  verifying: "Verifying",
+  installing: "Installing",
+};
 const MAX_ERROR_CHARS = 120;
 
 const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -109,17 +115,29 @@ function installAction(p, install, verb = INSTALL) {
       installButton(p.slug, "Retry", verb)
     );
   }
-  if (isInProgress(install)) {
-    const known = Number.isInteger(install.percent);
-    const step = INSTALL_STEPS[install.state];
-    const label = known ? `${step} ${install.percent}%` : `${step}…`;
-    return (
-      `<progress class="install-progress" max="100"${known ? ` value="${install.percent}"` : ""} aria-label="${esc(`${verb.doing} ${p.name}`)}"></progress>` +
-      `<span class="install-status" role="status">${label}</span>` +
-      `<button class="btn btn-ghost" type="button" disabled>${verb.doing}…</button>`
-    );
-  }
+  if (isInProgress(install)) return progressBar(p, install, verb) + busyButton(verb);
   return installButton(p.slug, "Install");
+}
+
+const busyButton = (verb) => `<button class="btn btn-ghost" type="button" disabled>${verb.doing}…</button>`;
+
+// "14.2 MB / 21.0 MB", or "14.2 MB" when the size is unknown (NOV-103 bytes).
+function bytesText(install) {
+  if (!Number.isFinite(install.downloadedBytes)) return "";
+  const done = sizeText(install.downloadedBytes);
+  return Number.isFinite(install.totalBytes) ? `${done} / ${sizeText(install.totalBytes)}` : done;
+}
+
+// The bar and the step, with the bytes done when the engine reports them.
+function progressBar(p, install, verb) {
+  const known = Number.isInteger(install.percent);
+  const step = INSTALL_STEPS[install.state];
+  const bytes = bytesText(install);
+  const label = (known ? `${step} ${install.percent}%` : `${step}…`) + (bytes ? ` · ${bytes}` : "");
+  return (
+    `<progress class="install-progress" max="100"${known ? ` value="${install.percent}"` : ""} aria-label="${esc(`${verb.doing} ${p.name}`)}"></progress>` +
+    `<span class="install-status" role="status">${label}</span>`
+  );
 }
 
 const isInProgress = (install) => Boolean(install) && Object.hasOwn(INSTALL_STEPS, install.state);
@@ -315,6 +333,90 @@ function sizeText(bytes) {
   return bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
+const speedText = (bytesPerSecond) =>
+  bytesPerSecond < 1000 ? `${Math.round(bytesPerSecond)} B/s` : `${sizeText(bytesPerSecond)}/s`;
+
+// "~2s remaining", from the bytes left and the speed over the last second.
+function timeLeft(install) {
+  const { downloadedBytes, totalBytes, bytesPerSecond } = install;
+  if (install.state !== "downloading" || !Number.isFinite(totalBytes) || !Number.isFinite(downloadedBytes)) return "";
+  if (!(bytesPerSecond > 0)) return "";
+  const seconds = Math.ceil(Math.max(0, totalBytes - downloadedBytes) / bytesPerSecond);
+  if (seconds < 60) return `~${seconds}s remaining`;
+  if (seconds < 3600) return `~${Math.ceil(seconds / 60)}m remaining`;
+  return `~${Math.ceil(seconds / 3600)}h remaining`;
+}
+
+// The OS the engine downloads for (it installs only on Windows and macOS).
+const PLATFORM_NAMES = { windows: "Windows", mac: "macOS" };
+
+// The design's throughput sparkline: the last speeds, highest at the top.
+function sparkline(speeds) {
+  if (!Array.isArray(speeds) || speeds.length < 2) return "";
+  const max = Math.max(...speeds);
+  const point = (speed, i) => {
+    const x = 1 + (i * 94) / (speeds.length - 1);
+    const y = 15 - (max > 0 ? (speed / max) * 13 : 0);
+    return `${+x.toFixed(1)} ${+y.toFixed(1)}`;
+  };
+  const path = speeds.map((speed, i) => `${i ? "L" : "M"}${point(speed, i)}`).join("");
+  return `<svg class="dl-spark" viewBox="0 0 96 16" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
+// Pause or Resume, and Cancel, while the engine accepts them: until the
+// download is over. From then on the installer must finish (NOV-103).
+function downloadControls(slug, install, verb) {
+  const button = (action, label) =>
+    `<button class="btn btn-secondary" type="button" data-action="${action}" data-slug="${esc(slug)}">${label}</button>`;
+  if (install.state !== "downloading" && install.state !== "paused") return busyButton(verb);
+  return (
+    (install.state === "paused" ? button("resume", "Resume") : button("pause", "Pause")) +
+    `<button class="btn dl-cancel" type="button" data-action="cancel" data-slug="${esc(slug)}" aria-label="Cancel download">✕</button>`
+  );
+}
+
+function activeRow(p, install, latest, platform) {
+  const verb = install.update ? UPDATE : INSTALL;
+  const eta = timeLeft(install);
+  const platformName = own(PLATFORM_NAMES, platform);
+  return (
+    `<div class="dl-active" data-slug="${esc(p.slug)}">${renderIcon(p)}` +
+    `<div class="row-text"><strong>${esc(p.name)}${latest ? ` v${esc(latest)}` : ""}</strong><span class="muted">${esc(p.short)}</span></div>` +
+    `<div class="dl-progress">${progressBar(p, install, verb)}${eta ? `<span class="dl-eta">${eta}</span>` : ""}` +
+    `<div class="dl-progress-foot">${platformName ? `<span class="dl-platform">${platformName}</span>` : ""}${sparkline(install.speeds)}</div></div>` +
+    `<div class="dl-controls">${downloadControls(p.slug, install, verb)}</div></div>`
+  );
+}
+
+// "Bandwidth: 4.8 MB/s": the speeds of the running downloads, once one is known.
+function bandwidth(installs) {
+  const speeds = installs.filter((i) => i.state === "downloading" && Number.isFinite(i.bytesPerSecond)).map((i) => i.bytesPerSecond);
+  return speeds.length ? `Bandwidth: ${speedText(speeds.reduce((a, b) => a + b, 0))}` : "";
+}
+
+// View Changelog and, while open, the release notes from changelog.js.
+function changelogButton(slug, changelog) {
+  return `<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="${esc(slug)}" aria-expanded="${Boolean(changelog?.open)}">View Changelog</button>`;
+}
+
+function changelogPanel(changelog) {
+  if (!changelog?.open) return "";
+  const head = `<p class="dl-changelog-head">Release notes${changelog.version ? ` · v${esc(changelog.version)}` : ""}</p>`;
+  let body = `<p class="muted">Loading release notes…</p>`;
+  if (changelog.state === "error") {
+    body = `<p class="install-status error" role="alert">Could not read the release notes: ${esc(changelog.message)}</p>`;
+  } else if (changelog.state === "ready") {
+    const points = (changelog.notes ?? "")
+      .split(/\r?\n/)
+      .map((line) => line.trim().replace(/^[-*•]\s+/, ""))
+      .filter(Boolean);
+    body = points.length
+      ? `<ul>${points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>`
+      : `<p class="muted">This release has no release notes.</p>`;
+  }
+  return `<div class="dl-changelog">${head}${body}</div>`;
+}
+
 const autoUpdateSwitch = (on) =>
   `<label class="switch dl-auto"><input type="checkbox" role="switch" name="auto-update"${on ? " checked" : ""}> Auto-update apps in background</label>`;
 
@@ -326,11 +428,15 @@ const autoUpdateSwitch = (on) =>
 // releases: download size and release date per slug, from the manifests.
 // autoUpdate: the Settings switch, also shown here; its updates run as Active Downloads.
 // An update the engine has not started on yet ("starting") waits on its card as Queued.
+// changelogs: View Changelog per slug, from changelog.js. platform: this OS, for the
+// active downloads' platform label.
 function renderDownloads({
   snapshot,
   versions,
   installed = {},
   installs = {},
+  changelogs = {},
+  platform = null,
   checking = false,
   checkedAt = null,
   checkFailed = false,
@@ -363,19 +469,10 @@ function renderDownloads({
     `<div class="dl-summary-text"><div class="dl-title-row"><h1>${title}</h1>${activeChip}</div>` +
     `<p class="muted">Keep your Nova Suite tools sharp.${checked}</p></div>${autoUpdateSwitch(autoUpdate)}${updateAll}</section>`;
 
-  const activeRows = running
-    .map((p) => {
-      const install = installs[p.slug];
-      const latest = own(versions, p.slug);
-      return (
-        `<div class="dl-active" data-slug="${esc(p.slug)}">${renderIcon(p)}` +
-        `<div class="row-text"><strong>${esc(p.name)}${latest ? ` v${esc(latest)}` : ""}</strong><span class="muted">${esc(p.short)}</span></div>` +
-        `<div class="dl-progress">${installAction(p, install, install.update ? UPDATE : INSTALL)}</div></div>`
-      );
-    })
-    .join("");
+  const activeRows = running.map((p) => activeRow(p, installs[p.slug], own(versions, p.slug), platform)).join("");
+  const activeCount = bandwidth(running.map((p) => installs[p.slug])) || `${running.length} running`;
   const active =
-    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", `${running.length} running`)}` +
+    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", activeCount)}` +
     (activeRows ? `<div class="dl-list">${activeRows}</div>` : `<div class="empty-state">Nothing is downloading.</div>`) +
     `</section>`;
 
@@ -393,7 +490,8 @@ function renderDownloads({
         `<div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div>${size}</div>` +
         `<div class="dl-versions"><span class="mono">${versionText(installed[p.slug].version)}</span><span aria-label="to">→</span>` +
         `<span class="mono dl-new">${versionText(versions[p.slug])}</span>${date}</div>` +
-        `<p class="short">${esc(p.short)}</p><div class="card-foot">${action}</div></article>`
+        `<p class="short">${esc(p.short)}</p><div class="card-foot">${changelogButton(p.slug, own(changelogs, p.slug))}${action}</div>` +
+        `${changelogPanel(own(changelogs, p.slug))}</article>`
       );
     })
     .join("");
