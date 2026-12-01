@@ -17,6 +17,7 @@ import {
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
 import { createChangelogs } from "./changelog.js";
+import { createNewsFeed } from "./news.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
@@ -27,7 +28,7 @@ const search = document.getElementById("search");
 const toast = document.getElementById("toast");
 const updateCount = document.getElementById("update-count");
 const storage = openStorage();
-const state = { view: "apps", filter: "all", query: "" };
+const state = { view: "apps", filter: "all", query: "", newsFilter: "all" };
 const platform = platformFromUserAgent(navigator.userAgent); // Launch needs this OS's launch id.
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
@@ -44,6 +45,8 @@ let releases = {};
 const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
 // Release notes are read only when View Changelog is pressed or Home is shown.
 const changelogs = createChangelogs({ invoke, onChange: () => render() });
+// GitHub releases are read only when the News & Changelog page is shown.
+const news = createNewsFeed({ invoke, onChange: () => render() });
 
 function openStorage() {
   try {
@@ -68,6 +71,7 @@ function render() {
     installed,
     installs: installer.states(),
     changelogs: changelogs.states(),
+    news: news.states(),
     platform,
     checking,
     checkedAt,
@@ -100,14 +104,20 @@ function go(view) {
   main.scrollTop = 0;
   // Home is painted first (release notes "Loading…"); its release notes are read after.
   if (view === "home") requestAnimationFrame(() => WHATS_NEW.forEach((slug) => changelogs.load(slug)));
+  // So is News & Changelog ("Loading releases…"); the GitHub releases are read after.
+  if (view === "news") requestAnimationFrame(() => news.load(catalog.products));
 }
 
 const DOWNLOAD_CONTROLS = new Set(["pause", "resume", "cancel"]);
 
 document.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-view], [data-nav], [data-filter], [data-action]");
+  const target = event.target.closest("[data-view], [data-nav], [data-filter], [data-news-filter], [data-action]");
   if (!target) return;
   if (target.dataset.view || target.dataset.nav) return go(target.dataset.view || target.dataset.nav);
+  if (target.dataset.newsFilter) {
+    state.newsFilter = target.dataset.newsFilter;
+    return render();
+  }
   if (target.dataset.filter) {
     state.filter = target.dataset.filter;
     return render();

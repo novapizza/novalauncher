@@ -98,7 +98,7 @@ mod system;
 #[cfg(test)]
 mod tests;
 
-pub use github::release_notes_payload;
+pub use github::{release_notes_payload, repo_releases};
 pub use system::RealSystem;
 
 /// Name of the progress event sent to the UI (see the module docs).

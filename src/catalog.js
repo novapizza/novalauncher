@@ -8,6 +8,7 @@ const SAFE_SLUG = /^[a-z0-9-]{1,40}$/;
 export function toCatalog(products) {
   return products.filter((p) => SAFE_SLUG.test(p.slug)).map((p) => ({
     slug: p.slug,
+    repo: toRepo(p.repo),
     name: p.name,
     group: p.group,
     badge: p.badge ?? null,
@@ -20,7 +21,13 @@ export function toCatalog(products) {
   }));
 }
 
-const isLaunchId = (value) => typeof value === "string" && value.length > 0 && value.length <= 100;
+// The app's repo in the novapizza GitHub organisation, for the News &
+// Changelog page (NOV-116). It becomes part of a GitHub API URL path, so only
+// a plain repo name is kept (the engine checks it again).
+const SAFE_REPO = /^(?!\.)[A-Za-z0-9._-]{1,100}$/;
+const toRepo = (repo) => (typeof repo === "string" && SAFE_REPO.test(repo) ? repo : null);
+
+const isLaunchId =(value) => typeof value === "string" && value.length > 0 && value.length <= 100;
 
 // OS ids novasuite reads from each app's build config. They are only compared
 // with what the OS reports, never run, so a short plain string is enough.
