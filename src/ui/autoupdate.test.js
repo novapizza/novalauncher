@@ -168,11 +168,12 @@ test("a failed background update leaves the app installed with Update failed and
   assert.match(nmtr, /data-action="launch"/);
 });
 
-test("the Downloads & Updates page says when auto-update is on", () => {
+// NOV-101: the page shows the setting as the design's switch, not as text.
+test("the Downloads & Updates page shows whether auto-update is on with its switch", () => {
   const opts = { snapshot, state: { filter: "all", query: "" }, versions: VERSIONS, installed: INSTALLED, installs: {}, themeChoice: "system" };
 
-  assert.match(renderView("downloads", { ...opts, autoUpdate: true }), /Auto-update is on/);
-  assert.doesNotMatch(renderView("downloads", opts), /Auto-update is on/);
+  assert.match(renderView("downloads", { ...opts, autoUpdate: true }), /name="auto-update" checked>/);
+  assert.match(renderView("downloads", opts), /name="auto-update">/);
 });
 
 function counting() {

@@ -1,7 +1,7 @@
 // Reads the latest version out of a release manifest. The three formats and
 // their parsing follow novasuite's src/lib/products.ts (inferManifestFormat,
-// parseVersionFromYaml, parseAppcast, parseJsonManifest); only the version is
-// needed here, so download URLs are not read.
+// parseVersionFromYaml, parseAppcast, parseJsonManifest). Download URLs are
+// not read: the install engine picks and checks the installer itself.
 
 // A version is shown in the UI, so anything but a plain version string is refused.
 const SAFE_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
@@ -19,6 +19,49 @@ export function isSafeVersion(version) {
 export function parseLatestVersion(text, format) {
   const version = readVersion(text, format);
   return isSafeVersion(version) ? version : null;
+}
+
+// Download size and release date of an electron-builder latest.yml (the
+// manifest the install engine reads): { size, releaseDate }, each only when
+// present and valid. The size is given only when `files:` lists one installer:
+// with several, the engine picks one by architecture (src-tauri pick_entry),
+// so which size applies is not known here. json and appcast give nothing.
+export function parseReleaseInfo(text, format) {
+  if (format !== "yaml") return {};
+  let inFiles = false;
+  let items = 0;
+  const sizes = [];
+  let date = null;
+  for (const line of text.split(/\r?\n/)) {
+    const body = line.trimStart();
+    if (!body || body.startsWith("#")) continue;
+    const item = body.startsWith("- ");
+    const [key, value] = yamlKeyValue(item ? body.slice(2) : body);
+    if (line.length === body.length && !item) {
+      inFiles = key === "files" && value === "";
+      if (key === "releaseDate") date = value;
+      continue;
+    }
+    if (!inFiles) continue;
+    if (item) items++;
+    if (key === "size") sizes.push(value);
+  }
+  const info = {};
+  const size = items === 1 && sizes.length === 1 && /^\d+$/.test(sizes[0]) ? Number(sizes[0]) : 0;
+  if (Number.isSafeInteger(size) && size > 0) info.size = size;
+  if (date && ISO_DATE.test(date) && !Number.isNaN(Date.parse(date))) info.releaseDate = new Date(date).toISOString();
+  return info;
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+// `key: value` with the value unquoted and a trailing ` #` comment removed.
+function yamlKeyValue(body) {
+  const colon = body.indexOf(":");
+  if (colon === -1) return [null, null];
+  const value = body.slice(colon + 1).split(" #")[0].trim();
+  const quoted = value.match(/^(['"])(.*)\1$/);
+  return [body.slice(0, colon).trim(), quoted ? quoted[2] : value];
 }
 
 const COMPARABLE_VERSION = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/i;

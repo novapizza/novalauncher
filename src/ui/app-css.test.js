@@ -98,6 +98,27 @@ test("auto-update switch takes its colours from both themes", () => {
   }
 });
 
+// Value a theme block gives a custom property.
+function themeValue(theme, name) {
+  const match = css.match(new RegExp(`\\[data-theme="${theme}"\\]\\s*\\{([^}]*)\\}`));
+  assert.ok(match, `theme ${theme} exists`);
+  const value = match[1].match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
+  assert.ok(value, `${theme} theme sets ${name}`);
+  return value[1].trim().toLowerCase();
+}
+
+test("pending card version box stands out from the card, hovered or not, in both themes", () => {
+  const background = rule(".dl-versions").background;
+  const used = background.match(/^var\((--[\w-]+)\)$/);
+
+  assert.ok(used, ".dl-versions takes its background from a theme variable");
+  for (const theme of ["dark", "light"]) {
+    const box = themeValue(theme, used[1]);
+    assert.notEqual(box, themeValue(theme, "--card"), `${theme}: version box differs from the card`);
+    assert.notEqual(box, themeValue(theme, "--card-hover"), `${theme}: version box differs from the hovered card`);
+  }
+});
+
 test("card grid changes how many cards fit per row with the window width", () => {
   assert.match(rule(".card-grid")["grid-template-columns"], /^repeat\(auto-(fill|fit), minmax\(\d+(\.\d+)?rem, 1fr\)\)$/);
 });

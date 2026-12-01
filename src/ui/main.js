@@ -2,9 +2,9 @@
 // bundled novasuite snapshot and cached versions are painted first, with no
 // network on that path; versions are refreshed only after first paint.
 import catalog from "./catalog.data.js";
-import { findUpdates, renderView } from "./view.js";
+import { findUpdates, renderView, timeAgo } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
-import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
+import { loadVersionCache, platformFromUserAgent, readCappedText, refreshManifests, saveVersionCache } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
@@ -26,6 +26,10 @@ let installed = loadInstalledCache(storage);
 let checking = true;
 let checkedAt = null;
 let checkFailed = false;
+// Slugs whose installed and latest version the last check both read, and the
+// download size and release date read from the manifests (not cached).
+let verified = [];
+let releases = {};
 // Nothing is listened to or asked of the shell until Install is pressed.
 const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
 
@@ -55,6 +59,8 @@ function render() {
     checking,
     checkedAt,
     checkFailed,
+    verified,
+    releases,
     themeChoice: readThemeChoice(storage),
     autoUpdate: readAutoUpdate(storage),
   });
@@ -165,17 +171,18 @@ async function fetchText(url) {
   return readCappedText(response, MAX_MANIFEST_BYTES);
 }
 
-// Resolves true when every latest version could be read.
+// Resolves with whether every latest version could be read, and the slugs read.
 async function refreshLater() {
-  if (!platform) return true;
-  const { versions: fresh, failed } = await refreshVersions(catalog.products, { platform, fetchText });
+  if (!platform) return { ok: true, read: [] };
+  const { versions: fresh, releases: read, failed } = await refreshManifests(catalog.products, { platform, fetchText });
   if (failed.length) console.warn("novalauncher: could not check the latest version of", failed.join(", "));
+  releases = read;
   if (Object.keys(fresh).length > 0) {
     versions = { ...versions, ...fresh };
     saveVersionCache(storage, versions);
     render();
   }
-  return failed.length === 0;
+  return { ok: failed.length === 0, read: Object.keys(fresh) };
 }
 
 // Installed apps are looked up after first paint (the cached result is in the
@@ -220,16 +227,25 @@ requestAnimationFrame(() =>
         detectSoon(),
         refreshLater().catch((error) => {
           console.error("novalauncher: version refresh failed", error);
-          return false;
+          return { ok: false, read: [] };
         }),
-      ]).then((results) => {
+      ]).then(([detected, refreshed]) => {
         checking = false;
-        checkFailed = results.includes(false);
+        checkFailed = !detected || !refreshed.ok;
+        verified = detected ? refreshed.read : [];
         checkedAt = new Date();
         render();
         autoUpdate.checkEnded();
       });
     });
+    // "Checked 2m ago" and "Released 3h ago" are reworded in place, so focus
+    // and the page's state are kept.
+    setInterval(() => {
+      const now = new Date();
+      for (const el of main.querySelectorAll("[data-ago]")) {
+        el.textContent = `${el.dataset.agoLabel} ${timeAgo(new Date(el.dataset.ago), now)}`;
+      }
+    }, 30_000);
     window.addEventListener("focus", detectSoon);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) detectSoon();

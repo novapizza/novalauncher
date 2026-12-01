@@ -291,17 +291,62 @@ function versionText(version) {
   return version ? `v${esc(version)}` : "Version unknown";
 }
 
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+// How long before `now` a time was, worded like the design ("2m ago").
+export function timeAgo(date, now) {
+  const elapsed = now.getTime() - date.getTime();
+  if (elapsed < MINUTE) return "just now";
+  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m ago`;
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h ago`;
+  if (elapsed < 2 * DAY) return "yesterday";
+  return `${Math.floor(elapsed / DAY)}d ago`;
+}
+
+// "Checked 2m ago": main.js rewords every [data-ago] as time passes.
+function agoText(label, date, now) {
+  return `<span class="dl-ago" data-ago="${date.toISOString()}" data-ago-label="${label}">${label} ${timeAgo(date, now)}</span>`;
+}
+
+// Bytes as the design shows them: "228 KB", "18.4 MB".
+function sizeText(bytes) {
+  return bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+const autoUpdateSwitch = (on) =>
+  `<label class="switch dl-auto"><input type="checkbox" role="switch" name="auto-update"${on ? " checked" : ""}> Auto-update apps in background</label>`;
+
 // checking: installed apps and latest versions are still being looked up after
 // first paint; until then the page shows the cached state. checkedAt: when the
 // last lookup finished. checkFailed: that lookup, or part of it, failed.
-// autoUpdate: the Settings switch; its updates run as Active Downloads.
-function renderDownloads({ snapshot, versions, installed = {}, installs = {}, checking = false, checkedAt = null, checkFailed = false, autoUpdate = false }) {
+// verified: slugs whose latest version that lookup read, after detection
+// succeeded; a row is marked checked only if its installed version is known too.
+// releases: download size and release date per slug, from the manifests.
+// autoUpdate: the Settings switch, also shown here; its updates run as Active Downloads.
+// An update the engine has not started on yet ("starting") waits on its card as Queued.
+function renderDownloads({
+  snapshot,
+  versions,
+  installed = {},
+  installs = {},
+  checking = false,
+  checkedAt = null,
+  checkFailed = false,
+  verified = [],
+  releases = {},
+  autoUpdate = false,
+  now = new Date(),
+}) {
   const released = snapshot.products.filter(isReleased);
-  const running = released.filter((p) => isInProgress(own(installs, p.slug)));
   const updates = new Set(findUpdates(released, versions, installed));
-  const pending = released.filter((p) => updates.has(p.slug) && !isInProgress(own(installs, p.slug)));
+  const isQueued = (p) => updates.has(p.slug) && own(installs, p.slug)?.state === "starting";
+  const running = released.filter((p) => isInProgress(own(installs, p.slug)) && !isQueued(p));
+  const pending = released.filter((p) => updates.has(p.slug) && !running.includes(p));
   // A just-finished update waits for detection to look again; it cannot be started.
-  const startable = pending.filter((p) => own(installs, p.slug)?.state !== "done");
+  const startable = pending.filter((p) => own(installs, p.slug)?.state !== "done" && !isQueued(p));
+  const updating = released.some((p) => updates.has(p.slug) && isInProgress(own(installs, p.slug)));
   const current = snapshot.products.filter((p) => own(installed, p.slug) && !updates.has(p.slug));
 
   let title = "All apps up to date";
@@ -310,14 +355,13 @@ function renderDownloads({ snapshot, versions, installed = {}, installs = {}, ch
   let checked = "";
   if (checking) checked = " Checking for updates…";
   else if (checkedAt) checked = ` ${checkFailed ? "Last check failed" : "Last checked"} <span class="mono">${clock(checkedAt)}</span>`;
-  if (autoUpdate) checked += " Auto-update is on.";
-  const updateAll = startable.length
-    ? `<button class="btn btn-primary" type="button" data-action="update-all">Update All</button>`
-    : "";
+  let updateAll = "";
+  if (startable.length) updateAll = `<button class="btn btn-primary" type="button" data-action="update-all">Update All</button>`;
+  else if (updating) updateAll = `<button class="btn btn-ghost" type="button" disabled>Updating All…</button>`;
   const summary =
     `<section class="dl-summary"><div class="dl-summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v10m-4-4l4 4 4-4M5 19h14" /></svg></div>` +
     `<div class="dl-summary-text"><div class="dl-title-row"><h1>${title}</h1>${activeChip}</div>` +
-    `<p class="muted">Keep your Nova Suite tools sharp.${checked}</p></div>${updateAll}</section>`;
+    `<p class="muted">Keep your Nova Suite tools sharp.${checked}</p></div>${autoUpdateSwitch(autoUpdate)}${updateAll}</section>`;
 
   const activeRows = running
     .map((p) => {
@@ -338,15 +382,17 @@ function renderDownloads({ snapshot, versions, installed = {}, installs = {}, ch
   const pendingCards = pending
     .map((p) => {
       const install = own(installs, p.slug);
-      const action =
-        install && installStateApplies(install, true)
-          ? installAction(p, install, install.update ? PAGE_UPDATE : INSTALL)
-          : installButton(p.slug, "Update", PAGE_UPDATE);
+      let action = installButton(p.slug, "Update", PAGE_UPDATE);
+      if (isQueued(p)) action = `<button class="btn btn-ghost" type="button" disabled>Queued</button>`;
+      else if (install && installStateApplies(install, true)) action = installAction(p, install, install.update ? PAGE_UPDATE : INSTALL);
+      const release = own(releases, p.slug) ?? {};
+      const size = release.size ? `<span class="dl-size">${sizeText(release.size)}</span>` : "";
+      const date = release.releaseDate ? agoText("Released", new Date(release.releaseDate), now) : "";
       return (
         `<article class="dl-card" data-slug="${esc(p.slug)}"><div class="card-top">${renderIcon(p)}` +
-        `<div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div></div>` +
+        `<div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div>${size}</div>` +
         `<div class="dl-versions"><span class="mono">${versionText(installed[p.slug].version)}</span><span aria-label="to">→</span>` +
-        `<span class="mono dl-new">${versionText(versions[p.slug])}</span></div>` +
+        `<span class="mono dl-new">${versionText(versions[p.slug])}</span>${date}</div>` +
         `<p class="short">${esc(p.short)}</p><div class="card-foot">${action}</div></article>`
       );
     })
@@ -356,16 +402,22 @@ function renderDownloads({ snapshot, versions, installed = {}, installs = {}, ch
     (pendingCards ? `<div class="dl-grid">${pendingCards}</div>` : `<div class="empty-state">Every installed app is up to date.</div>`) +
     `</section>`;
 
+  // Only an ended check whose lookups both read the app vouches for it.
+  const isVerified = (p) =>
+    !checking && checkedAt !== null && verified.includes(p.slug) && Boolean(installed[p.slug]?.version);
   const currentRows = current
     .map(
       (p) =>
         `<div class="dl-row" data-slug="${esc(p.slug)}">${renderIcon(p)}` +
         `<div class="row-text"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.blurb)}</span></div>` +
-        `<span class="mono">${versionText(installed[p.slug].version)}</span></div>`,
+        `<div class="dl-row-version"><span class="mono">${versionText(installed[p.slug].version)}</span>` +
+        `${isVerified(p) ? agoText("Checked", checkedAt, now) : ""}</div></div>`,
     )
     .join("");
+  const verifiedCount = current.filter(isVerified).length;
+  const currentCount = verifiedCount ? `${plural(verifiedCount, "app")} verified` : plural(current.length, "app");
   const currentSection =
-    `<section class="app-section" data-section="current">${sectionHead("03", "Installed", "Installed &amp; Up-to-Date", plural(current.length, "app"))}` +
+    `<section class="app-section" data-section="current">${sectionHead("03", "Installed", "Installed &amp; Up-to-Date", currentCount)}` +
     (currentRows
       ? `<div class="row-grid">${currentRows}</div>`
       : `<div class="empty-state">No installed Nova apps were found on this computer. ` +

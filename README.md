@@ -425,24 +425,51 @@ same catalog, installed-app lookup and install engine as the cards:
   check finished ("Last check failed" when detection or a manifest read
   failed). Until the first lookup of installed apps and latest
   versions after start has ended, it says "Checking for updates…" and shows
-  the cached state. **Update All** starts an update of every out-of-date app
-  that is not already updating.
+  the cached state. The **Auto-update apps in background** switch is the
+  same setting as in Settings (see "Auto-update"). **Update All** starts an
+  update of every out-of-date app that is not already updating; once every
+  update is queued or running and none is left to start, it shows
+  **Updating All…** and cannot be pressed.
 - **Active Downloads.** Each install or update that is running, with the
   same progress bar and steps as its card.
 - **Pending Updates.** Each installed app with a newer version in its release
   manifest: installed and new version, and an **Update** button. It runs the
   same install engine as Update on the card, with the same progress, failure
-  and Retry states; while it runs, the app is listed under Active Downloads.
+  and Retry states. Until the engine reports its first step, the button says
+  **Queued**; from then on, the app is listed under Active Downloads. The
+  card also shows the download size and "Released … ago" when the release
+  manifest gives them (see below).
 - **Installed & Up-to-Date.** The other installed apps, with their version.
-  When no Nova app is found, the page says so and links to All Apps.
+  An app whose installed version and latest version were both read by the
+  last check says "Checked … ago", and the section counts those apps as
+  "N apps verified"; before that check has ended, or when it could not read
+  the app, it shows the version only and counts "N apps". When no Nova app
+  is found, the page says so and links to All Apps.
 
-Download size, release dates, release notes, pausing and cancelling are not
-shown: neither novasuite nor the install engine provides them.
+"… ago" times are reworded every 30 seconds while the page is open.
+
+**Size and release date.** They are read from the same `latest.yml` the
+version comes from (electron-builder format, the one the install engine
+reads): `releaseDate` for the date, and the `size` of the installer in
+`files:`. The size is shown only when `files:` lists exactly one installer:
+when it lists several (macOS builds per architecture), the install engine
+picks one by architecture, and the launcher does not repeat that choice, so
+no size is shown. `latest.json` (NovaKey) and Sparkle appcasts are not read
+for either. Neither is cached: they show once the manifests are read after
+start.
+
+Still missing from the design: **Pause** and **Cancel** on an active
+download (the install engine has no command for them), download speed, MB
+done and time left, the speed graph and the platform label (the engine
+reports only a percent), and **View Changelog** (no source of release notes
+exists in novasuite or the manifests).
 
 ## Auto-update
 
 **Settings > Updates** has an **Update installed apps automatically** switch
-(NOV-096). It is **off by default**; the choice is saved in `localStorage`
+(NOV-096); the Downloads & Updates page's summary has the same switch,
+**Auto-update apps in background**, and either one changes the same setting.
+It is **off by default**; the choice is saved in `localStorage`
 (`novalauncher.autoUpdate`) like the theme.
 
 - **When it runs.** Never before first paint, and never before the first
@@ -458,7 +485,7 @@ shown: neither novasuite nor the install engine provides them.
 - **Where it shows.** On the card and on the Downloads & Updates page, as
   for an update started by hand: the progress bar under Active Downloads,
   then **Updated**, or **Update failed** with a **Retry** button. The page's
-  summary says "Auto-update is on".
+  summary shows the switch turned on.
 - **On failure.** The same as a failed Update (see "Installing apps"): a
   download that fails a check is deleted before anything runs, and the card
   keeps the app's version and offers **Retry**. An app whose update failed is not tried
