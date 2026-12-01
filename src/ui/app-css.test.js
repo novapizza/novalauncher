@@ -211,3 +211,10 @@ test("NOV-136: cards, chips and the sidebar stay solid, so the background never 
     }
   }
 });
+
+// .btn is inline-flex with an icon first, so its baseline is the icon's bottom
+// edge, not its label: on the sentence's baseline the button rides above the text.
+test("NOV-141: the Browse all apps button in an empty state sits on the middle of its text line", () => {
+  assert.equal(rule(".btn").display, "inline-flex");
+  assert.equal(rule(".empty-state .btn")["vertical-align"], "middle");
+});
