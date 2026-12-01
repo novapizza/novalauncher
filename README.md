@@ -519,11 +519,13 @@ GitHub releases of the apps' repositories in the
   first, each repo saying "Loading releases…"; the releases are read after
   that, once per run, and a failed read is tried again the next time the
   page is shown.
-- **Release cards.** Newest first, at most 3 releases per repo: the app's
-  icon and name, the release tag, "Released … ago" and the release text,
-  shown the same safe way as View Changelog (headings, bullets, bold and
-  inline code; everything else, HTML included, as text; links show their
-  text only).
+- **Release cards.** One card per app, with the app whose latest release is
+  newest first. The card shows the app's icon and name once, then every
+  release read (up to 10), newest first: the release tag, "Released … ago"
+  and the release text, shown the same safe way as View Changelog (headings,
+  bullets, bold and inline code; everything else, HTML included, as text;
+  links show their text only). The release text is shown in full, without a
+  scroll box of its own; the page is the only thing that scrolls.
 - **When a read fails** (rate limit, timeout, a private or missing repo), the
   card says why and shows the repo's release link
   (`https://github.com/novapizza/<repo>/releases`) as text; the launcher opens

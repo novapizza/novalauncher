@@ -988,10 +988,25 @@ main > * + * {
 }
 
 .news-release .dl-changelog-body,
-.news-release > p,
+.news-version > p,
 .news-repo > p {
   margin: 0;
   color: var(--muted);
+}
+
+/* One release in its app's card (NOV-139): releases follow each other,
+   divided by a line, and the page is the only scroll. */
+.news-version {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.news-version .dl-changelog-body {
+  max-height: none;
+  overflow: visible;
 }
 
 .news-tag {

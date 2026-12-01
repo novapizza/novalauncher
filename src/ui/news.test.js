@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import catalog from "./catalog.data.js";
-import { RELEASES_SHOWN_PER_REPO, createNewsFeed, newsFeed, shippedWithin } from "./news.js";
+import { createNewsFeed, newsFeed, shippedWithin } from "./news.js";
 import { renderView } from "./view.js";
 
 const hue = { tile: "#1E1525", c300: "#F0ABFC", c500: "#D946EF", c700: "#A21CAF", g0: "#FAE8FF", g1: "#E879F9", g2: "#C026D3" };
@@ -118,20 +118,35 @@ test("news: keeps only releases with a tag, and only text and valid dates", asyn
   ]);
 });
 
-test("news: the feed lists releases of every repo newest first, at most three per repo", () => {
+// NOV-139: one entry per app holding every release read, not one per release.
+test("news: the feed groups the releases per app, every release read, newest first", () => {
   const states = {
     novapad: {
       state: "ready",
-      releases: ["01", "05", "10", "20"].map((d) => release(`v1.${d}`, `2026-11-${d}T00:00:00Z`)).reverse(),
+      releases: ["01", "20", "05", "10"].map((d) => release(`v1.${d}`, `2026-11-${d}T00:00:00Z`)),
     },
-    lumia: { state: "ready", releases: [release("v3.1.0", "2026-11-15T00:00:00Z"), release("v3.0.0", null)] },
+    lumia: { state: "ready", releases: [release("v3.0.0", null), release("v3.1.0", "2026-11-25T00:00:00Z")] },
     novapdf: { state: "error", message: "offline" },
   };
 
-  assert.equal(RELEASES_SHOWN_PER_REPO, 3);
   assert.deepEqual(
-    newsFeed(products, states).map(({ product, release: r }) => `${product.slug} ${r.tag}`),
-    ["novapad v1.20", "lumia v3.1.0", "novapad v1.10", "novapad v1.05", "lumia v3.0.0"],
+    newsFeed(products, states).map(({ product, releases }) => [product.slug, releases.map((r) => r.tag)]),
+    [
+      ["lumia", ["v3.1.0", "v3.0.0"]],
+      ["novapad", ["v1.20", "v1.10", "v1.05", "v1.01"]],
+    ],
+  );
+});
+
+test("news: an app whose releases have no date comes after the apps with dated releases", () => {
+  const states = {
+    novapad: { state: "ready", releases: [release("v1.0", null)] },
+    lumia: { state: "ready", releases: [release("v3.0", "2026-01-01T00:00:00Z")] },
+  };
+
+  assert.deepEqual(
+    newsFeed(products, states).map(({ product }) => product.slug),
+    ["lumia", "novapad"],
   );
 });
 
@@ -160,11 +175,19 @@ function news(options = {}) {
   });
 }
 
-// One release card, from its opening tag to its end.
-function card(html, slug, tag) {
-  const start = html.indexOf(`<article class="news-release" data-slug="${slug}" data-tag="${tag}"`);
-  assert.notEqual(start, -1, `release card ${slug} ${tag} rendered`);
+// An app's release card, from its opening tag to its end.
+function appCard(html, slug) {
+  const start = html.indexOf(`<article class="news-release" data-slug="${slug}">`);
+  assert.notEqual(start, -1, `release card ${slug} rendered`);
   return html.slice(start, html.indexOf("</article>", start));
+}
+
+// One release inside its app's card.
+function card(html, slug, tag) {
+  const app = appCard(html, slug);
+  const start = app.indexOf(`<section class="news-version" data-tag="${tag}">`);
+  assert.notEqual(start, -1, `release ${slug} ${tag} rendered`);
+  return app.slice(start, app.indexOf("</section>", start));
 }
 
 function repoCard(html, slug) {
@@ -192,13 +215,59 @@ test("news page: the header counts the apps and offers the All, Releases and Roa
 
 test("news page: a release card shows the app, its tag, when it was released and its notes", () => {
   const html = news({ news: { novapad: { state: "ready", releases: [release("v2.4.0", "2026-11-25T12:00:00Z", "## Fixes\n- Faster open.")] } } });
+  const app = appCard(html, "novapad");
   const pad = card(html, "novapad", "v2.4.0");
 
-  assert.match(pad, /<h3>NovaPad<\/h3>/);
+  assert.match(app, /<h3>NovaPad<\/h3>/);
+  assert.match(app, /<span class="chip">Releases<\/span>/);
+  assert.match(app, /The editor\./);
   assert.match(pad, /<span class="news-tag mono">v2\.4\.0<\/span>/);
-  assert.match(pad, /<span class="chip">Releases<\/span>/);
-  assert.match(pad, /The editor\. · <span class="dl-ago" data-ago="2026-11-25T12:00:00\.000Z" data-ago-label="Released">Released 6d ago<\/span>/);
+  assert.match(pad, /<span class="dl-ago" data-ago="2026-11-25T12:00:00\.000Z" data-ago-label="Released">Released 6d ago<\/span>/);
   assert.match(pad, /<div class="dl-changelog-body"><h4>Fixes<\/h4><ul><li>Faster open\.<\/li><\/ul><\/div>/);
+});
+
+// NOV-139: the user saw one card per release (Lumia v3.0.2, then Lumia v3.0.1
+// in another card, each in its own scroll box) and at most three per app.
+test("news page: each app has one card holding all its release notes, newest first", () => {
+  const html = news({
+    news: {
+      lumia: {
+        state: "ready",
+        releases: [
+          release("v3.0.1", "2026-11-30T06:00:00Z", "## Improved\n- Moved Delete to the end."),
+          release("v3.0.2", "2026-11-30T13:00:00Z", "## New\n- Check for updates yourself."),
+          release("v3.0.0", "2026-11-20T00:00:00Z", "## New\n- Lumia 3."),
+          release("v2.9.0", "2026-11-10T00:00:00Z", "## Fixed\n- Older fix."),
+        ],
+      },
+      novapad: { state: "ready", releases: [release("v1.2.0", "2026-11-30T10:00:00Z", "- Pad notes.")] },
+    },
+  });
+  const feed = html.slice(html.indexOf('class="news-feed"'), html.indexOf('class="news-side"'));
+
+  assert.deepEqual(
+    [...feed.matchAll(/<article class="news-release" data-slug="(\w+)"/g)].map((m) => m[1]),
+    ["lumia", "novapad"],
+    "one card per app",
+  );
+  const lumia = appCard(html, "lumia");
+  assert.deepEqual(
+    [...lumia.matchAll(/<section class="news-version" data-tag="([^"]+)">/g)].map((m) => m[1]),
+    ["v3.0.2", "v3.0.1", "v3.0.0", "v2.9.0"],
+    "every release read, newest first",
+  );
+  assert.match(card(html, "lumia", "v3.0.2"), /Check for updates yourself\./);
+  assert.match(card(html, "lumia", "v3.0.1"), /Moved Delete to the end\./);
+  assert.match(card(html, "lumia", "v2.9.0"), /Older fix\./);
+  assert.equal(lumia.match(/<h3>/g).length, 1, "the app is named once");
+});
+
+// NOV-139: a 16rem scroll box per release hid most of each release's notes.
+test("news page: release notes are not boxed in their own scroll area", () => {
+  const rule = css.match(/\.news-version \.dl-changelog-body\s*\{([^}]*)\}/);
+  assert.ok(rule, "rule .news-version .dl-changelog-body exists");
+  assert.match(rule[1], /max-height:\s*none;/);
+  assert.match(rule[1], /overflow:\s*visible;/);
 });
 
 test("news page: a release without notes or date says so", () => {
@@ -297,7 +366,7 @@ function themeVars(theme) {
 
 test("news page: its parts take their colours from both themes", () => {
   const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.news-[^{}]*)\{([^}]*)\}/gm)];
-  for (const selector of [".news-head", ".news-feature", ".news-release", ".news-repo", ".news-tag", ".news-link", ".news-side"]) {
+  for (const selector of [".news-head", ".news-feature", ".news-release", ".news-version", ".news-repo", ".news-tag", ".news-link", ".news-side"]) {
     assert.ok(rules.some((m) => m[2].includes(selector)), `rule for ${selector}`);
   }
   for (const [, , selector, body] of rules) {

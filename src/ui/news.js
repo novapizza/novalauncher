@@ -3,10 +3,6 @@
 // command (src-tauri/src/main.rs) only when the page is shown, after it is
 // painted, so nothing here runs at start or touches first paint.
 
-// Releases shown per repo in the feed. The engine reads up to 10 per repo,
-// which the "shipped in 30 days" count also uses.
-export const RELEASES_SHOWN_PER_REPO = 3;
-
 const DAY = 24 * 60 * 60 * 1000;
 
 // The released apps with a repo: the ones whose releases are read.
@@ -66,17 +62,14 @@ const time = (release) => (release.publishedAt ? Date.parse(release.publishedAt)
 const newestFirst = (a, b) => time(b) - time(a) || 0;
 const readReleases = (states, slug) => (Object.hasOwn(states, slug) && states[slug].state === "ready" ? states[slug].releases : []);
 
-// The feed: [{ product, release }] of every repo read, newest first, at most
-// RELEASES_SHOWN_PER_REPO per repo; releases without a date last.
+// The feed (NOV-139): one [{ product, releases }] per app with releases read,
+// holding every release read, newest first; the app with the newest release
+// first, apps whose releases have no date last.
 export function newsFeed(products, states) {
   return products
-    .flatMap((product) =>
-      [...readReleases(states, product.slug)]
-        .sort(newestFirst)
-        .slice(0, RELEASES_SHOWN_PER_REPO)
-        .map((release) => ({ product, release })),
-    )
-    .sort((a, b) => newestFirst(a.release, b.release));
+    .map((product) => ({ product, releases: [...readReleases(states, product.slug)].sort(newestFirst) }))
+    .filter(({ releases }) => releases.length > 0)
+    .sort((a, b) => newestFirst(a.releases[0], b.releases[0]));
 }
 
 // How many releases read were published in the `days` before `now`.
