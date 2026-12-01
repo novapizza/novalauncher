@@ -77,6 +77,36 @@ export async function refreshManifests(products, { platform, fetchText }) {
   return { versions, releases, failed };
 }
 
+// Release data after a later refreshManifests result: an app whose version was
+// read takes the new data (or none), any other keeps what was read before.
+export function mergeReleases(previous, { versions, releases }) {
+  const merged = { ...previous };
+  for (const slug of Object.keys(versions)) {
+    if (Object.hasOwn(releases, slug)) merged[slug] = releases[slug];
+    else delete merged[slug];
+  }
+  return merged;
+}
+
+// How long latest versions read from the manifests are used before a window
+// shown again reads them again (NOV-106).
+export const VERSION_MAX_AGE_MS = 15 * 60 * 1000;
+
+// read: reads the latest versions. refreshIfStale(): reads them unless the
+// last read started less than maxAge ago; then it gives that read's promise.
+export function createVersionRefresher(read, { now = Date.now, maxAge = VERSION_MAX_AGE_MS } = {}) {
+  let lastRead = null;
+  let lastResult = null;
+  return {
+    refreshIfStale() {
+      if (lastRead !== null && now() - lastRead < maxAge) return lastResult;
+      lastRead = now();
+      lastResult = (async () => read())();
+      return lastResult;
+    },
+  };
+}
+
 export function loadVersionCache(storage) {
   let stored;
   try {

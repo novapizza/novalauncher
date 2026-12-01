@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as refresh from "./refresh.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
+import catalog from "./catalog.data.js";
+import { renderView } from "./view.js";
 
 function released(slug, manifests) {
   return { slug, version: { status: "unchecked", manifests } };
@@ -180,4 +182,115 @@ test("drops cached entries with an unsafe slug or version", () => {
   const stored = JSON.stringify({ novapad: "2.4.1", "../x": "1.0.0", lumia: "<b>1</b>", nmtr: 3 });
 
   assert.deepEqual(loadVersionCache(fakeStorage({ "novalauncher.versions.v1": stored })), { novapad: "2.4.1" });
+});
+
+const MINUTE = 60_000;
+
+// A version refresher on a fake clock that counts its reads.
+function counted(read = async () => {}) {
+  const clock = { now: 0 };
+  const reads = [];
+  const refresher = refresh.createVersionRefresher(
+    () => {
+      reads.push(clock.now);
+      return read();
+    },
+    { now: () => clock.now },
+  );
+  return { clock, reads, refresher };
+}
+
+test("latest versions: a window shown before any read reads them", async () => {
+  const { reads, refresher } = counted();
+
+  await refresher.refreshIfStale();
+
+  assert.deepEqual(reads, [0]);
+});
+
+test("latest versions: a window shown again within 15 minutes of the last read uses the cached ones", async () => {
+  const { clock, reads, refresher } = counted();
+  await refresher.refreshIfStale();
+
+  clock.now = 15 * MINUTE - 1;
+  await refresher.refreshIfStale();
+
+  assert.deepEqual(reads, [0]);
+});
+
+test("latest versions: an ask within 15 minutes gets the last read's result, so the start-up check has one when focus read first", async () => {
+  const { clock, refresher } = counted(async () => ({ ok: true, read: ["novapad"] }));
+  await refresher.refreshIfStale(); // Focus came before the start-up check.
+
+  clock.now = 1;
+
+  assert.deepEqual(await refresher.refreshIfStale(), { ok: true, read: ["novapad"] });
+});
+
+test("latest versions: a window shown again 15 minutes or more after the last read reads them again", async () => {
+  const { clock, reads, refresher } = counted();
+  await refresher.refreshIfStale();
+
+  clock.now = 15 * MINUTE;
+  await refresher.refreshIfStale();
+  clock.now = 40 * MINUTE;
+  await refresher.refreshIfStale();
+
+  assert.deepEqual(reads, [0, 15 * MINUTE, 40 * MINUTE]);
+});
+
+test("latest versions: a failed read reaches the caller and is retried 15 minutes later", async () => {
+  let fail = true;
+  const { clock, reads, refresher } = counted(async () => {
+    if (fail) throw new Error("offline");
+  });
+
+  await assert.rejects(refresher.refreshIfStale(), /offline/);
+  clock.now = 5 * MINUTE;
+  await assert.rejects(refresher.refreshIfStale(), /offline/);
+  fail = false;
+  clock.now = 15 * MINUTE;
+  await refresher.refreshIfStale();
+
+  assert.deepEqual(reads, [0, 15 * MINUTE]);
+});
+
+test("release data: a later read keeps what it could not read and replaces what it read", () => {
+  const earlier = { novapad: { size: 100, releaseDate: "2026-01-01T00:00:00.000Z" }, lumia: { size: 200 } };
+  // novapad's manifest failed; lumia's was read again, now without release data; nmtr's was read.
+  const later = { versions: { lumia: "3.0.2", nmtr: "1.0.6" }, releases: { nmtr: { size: 300 } } };
+
+  assert.deepEqual(refresh.mergeReleases(earlier, later), {
+    novapad: { size: 100, releaseDate: "2026-01-01T00:00:00.000Z" },
+    nmtr: { size: 300 },
+  });
+  assert.deepEqual(earlier.lumia, { size: 200 }, "the earlier map is not changed");
+});
+
+// NOV-106: the launcher stays in the tray when its window is closed. Latest
+// versions read only at start went stale, so every installed app compared
+// equal to them and showed Launch even after a newer release.
+test("launcher left running: a release published meanwhile turns Launch into Update when the window is shown again", async () => {
+  const installed = { nmtr: { version: "0.1.3", location: "" }, novapad: { version: "1.6.18", location: "" } };
+  const published = { nmtr: "0.1.3", novapad: "1.6.18", novagitx: "1.0.3" };
+  let versions = {};
+  const { clock, refresher } = counted(async () => {
+    versions = { ...versions, ...published };
+  });
+  const cardOf = (slug) => {
+    const html = renderView("apps", { snapshot: catalog, state: { filter: "all", query: "" }, versions, installed, platform: "windows" });
+    const start = html.indexOf(`data-slug="${slug}"`);
+    return html.slice(start, html.indexOf("</article>", start));
+  };
+  await refresher.refreshIfStale(); // At start.
+  assert.match(cardOf("nmtr"), /Installed · v0\.1\.3<.*data-action="launch"/s);
+
+  published.nmtr = "1.0.6";
+  clock.now = 3 * 60 * MINUTE;
+  await refresher.refreshIfStale(); // Window shown again from the tray.
+
+  assert.match(cardOf("nmtr"), /Update · v1\.0\.6<.*data-action="update"[^>]*>Update</s);
+  assert.doesNotMatch(cardOf("nmtr"), /data-action="launch"/);
+  assert.match(cardOf("novapad"), /Installed · v1\.6\.18<.*data-action="launch"[^>]*>Launch</s);
+  assert.match(cardOf("novagitx"), /Available · v1\.0\.3<.*data-action="install"[^>]*>Install</s);
 });

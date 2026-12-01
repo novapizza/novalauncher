@@ -160,7 +160,10 @@ Follows NOV-004 (recommendations 1, 2, 3, 8) and NOV-005:
   network.
 - **Lazy refresh.** Latest versions are read from the novasuite release
   manifests after first paint, in idle time, and cached for the next start.
-  A failed fetch keeps the cached value.
+  A failed fetch keeps the cached value. As the launcher keeps running in the
+  tray, they are read again when the window gets focus or becomes visible,
+  at most once every 15 minutes, so an installed app shows Update for a
+  release published meanwhile. A failure of such a later read is only logged.
 - **One window, one webview.** No UI framework, no web fonts, no background
   services, and no update check before first paint. Auto-update (off by
   default, see "Auto-update") only starts after the first lookup of installed
