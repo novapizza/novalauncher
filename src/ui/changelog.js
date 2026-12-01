@@ -1,7 +1,7 @@
 // View Changelog on the Downloads & Updates page (NOV-104). Release notes are
 // read with the engine's release_notes command (NOV-103, contract in
-// src-tauri/src/install/mod.rs) only when a changelog is first opened, so
-// nothing here runs at start or touches first paint.
+// src-tauri/src/install/mod.rs) only when a changelog is first opened, or
+// when Home is shown (load), so nothing here runs at start or touches first paint.
 
 const text = (value) => (typeof value === "string" ? value : null);
 
@@ -21,8 +21,8 @@ export function createChangelogs({ invoke, onChange }) {
     onChange();
   }
 
-  async function read(slug) {
-    set(slug, { open: true, state: "loading" });
+  async function read(slug, open = true) {
+    set(slug, { open, state: "loading" });
     let entry;
     try {
       const answer = await invoke("release_notes", { productId: slug });
@@ -44,6 +44,13 @@ export function createChangelogs({ invoke, onChange }) {
       if (state?.open) return set(slug, { ...state, open: false });
       if (state && state.state !== "error") return set(slug, { ...state, open: true });
       read(slug);
+    },
+    // Reads the release notes without opening the changelog (Home, NOV-113):
+    // once, or again after a failed read.
+    load(slug) {
+      const state = states[slug];
+      if (state && state.state !== "error") return;
+      read(slug, Boolean(state?.open));
     },
     states: () => ({ ...states }),
   };

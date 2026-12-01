@@ -2,7 +2,7 @@
 // bundled novasuite snapshot and cached versions are painted first, with no
 // network on that path; versions are refreshed only after first paint.
 import catalog from "./catalog.data.js";
-import { findUpdates, renderView, timeAgo } from "./view.js";
+import { WHATS_NEW, findUpdates, renderView, timeAgo } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import {
   createVersionRefresher,
@@ -41,7 +41,7 @@ let verified = [];
 let releases = {};
 // Nothing is listened to or asked of the shell until Install is pressed.
 const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
-// Release notes are read only when View Changelog is pressed.
+// Release notes are read only when View Changelog is pressed or Home is shown.
 const changelogs = createChangelogs({ invoke, onChange: () => render() });
 
 function openStorage() {
@@ -97,6 +97,8 @@ function go(view) {
   state.view = view;
   render();
   main.scrollTop = 0;
+  // Home is painted first (release notes "Loading…"); its release notes are read after.
+  if (view === "home") requestAnimationFrame(() => WHATS_NEW.forEach((slug) => changelogs.load(slug)));
 }
 
 const DOWNLOAD_CONTROLS = new Set(["pause", "resume", "cancel"]);

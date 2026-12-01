@@ -420,6 +420,33 @@ display name instead would be a guess, so it is not done. It shows as
 installed once novasuite adds its `launch.windows` ids and `npm run sync` is
 run.
 
+## Home page
+
+The **Home** item in the sidebar follows the Stitch design
+`nova_suite_launcher_home` (NOV-113):
+
+- **What's New.** The two products the design names, NovaFinder and
+  NovaProxy, with their badge (NovaFinder's "Beta"), their latest version
+  once the release manifests have been read, and their catalog description.
+- **Recently Updated & News > Latest Release Notes.** The release notes of
+  the same two products, with the release date when the manifest gives one.
+  They come from the same `release_notes` lookup as **View Changelog** on the
+  Downloads & Updates page, so they look and fall back the same way: the
+  GitHub release text when the engine could read it (made safe the same
+  way), else the release link or the manifest's own notes. When the notes
+  cannot be read at all (for example NovaFinder, which has no Windows
+  release), the note says why and offers a button that opens the product's
+  novasuite page. Home is drawn first, with "Loading release notes…"; the
+  notes are read only after that, each time Home is shown until they have
+  been read once (a failed read is tried again). Notes read here are kept
+  for View Changelog, and the other way round.
+- **Nova Cirrus.** A "Coming Soon" card with the catalog's text and status
+  ("In development"). **Notify Me** opens the Nova Cirrus page on
+  novasuite: the launcher has no way to sign anyone up for a notification.
+
+The new parts take their colours from the theme variables only, so they
+follow the dark and light theme.
+
 ## Downloads & Updates page
 
 The **Downloads & Updates** item in the sidebar (NOV-095) shows, from the
