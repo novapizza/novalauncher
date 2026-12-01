@@ -495,7 +495,8 @@ const autoUpdateSwitch = (on) =>
 // succeeded; a row is marked checked only if its installed version is known too.
 // releases: download size and release date per slug, from the manifests.
 // autoUpdate: the Settings switch, also shown here; its updates run as Active Downloads.
-// An update the engine has not started on yet ("starting") waits on its card as Queued.
+// An update the engine has not started on yet ("starting") waits on its card as Queued,
+// and is listed under Active Downloads as Starting (NOV-123).
 // changelogs: View Changelog per slug, from changelog.js. platform: this OS, for the
 // active downloads' platform label.
 function renderDownloads({
@@ -516,8 +517,8 @@ function renderDownloads({
   const released = snapshot.products.filter(isReleased);
   const updates = new Set(findUpdates(released, versions, installed));
   const isQueued = (p) => updates.has(p.slug) && own(installs, p.slug)?.state === "starting";
-  const running = released.filter((p) => isInProgress(own(installs, p.slug)) && !isQueued(p));
-  const pending = released.filter((p) => updates.has(p.slug) && !running.includes(p));
+  const running = released.filter((p) => isInProgress(own(installs, p.slug)));
+  const pending = released.filter((p) => updates.has(p.slug) && (!running.includes(p) || isQueued(p)));
   // A just-finished update waits for detection to look again; it cannot be started.
   const startable = pending.filter((p) => own(installs, p.slug)?.state !== "done" && !isQueued(p));
   const updating = released.some((p) => updates.has(p.slug) && isInProgress(own(installs, p.slug)));
