@@ -291,9 +291,10 @@ const fn mac(
     Some(MacRelease { manifest_url, format, bundle_id, team_id })
 }
 
-/// Common name of the Azure Trusted Signing certificate that signs the
-/// Electron and Tauri apps on Windows (see [`PRODUCTS`]).
-const AZURE_SIGNER: &[&str] = &["CreativeForce inc"];
+/// Common names the Azure Trusted Signing certificate that signs the
+/// Electron and Tauri apps on Windows has been seen with (see [`PRODUCTS`]).
+/// The signer must equal one of them exactly.
+const AZURE_SIGNERS: &[&str] = &["Creativeforce.io, Inc.", "CreativeForce inc"];
 /// Apple Developer Team ID the macOS apps are signed and notarized with:
 /// the `APPLE_TEAM_ID` CI secret, supplied by the owner (NOV-082).
 const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
@@ -340,6 +341,10 @@ const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
 ///   electron-builder `azureSignOptions`, `publisherName` from
 ///   `AZURE_PUBLISHER_NAME` (novagitx `electron-builder.cjs:21-31, 96-102`,
 ///   novapizza/novagitx#19); `CSC_LINK` is for its macOS job only.
+/// - Second Azure signer name (NOV-098): a real Lumia v3.0.2 update was
+///   refused with 'signed by "Creativeforce.io, Inc.", expected
+///   "CreativeForce inc"'. Every product pinned to [`AZURE_SIGNERS`] accepts
+///   both names; NovaKey keeps its own single pin.
 /// - Team IDs (NOV-082): every macOS release workflow signs and notarizes
 ///   with the `APPLE_TEAM_ID` secret, whose value the owner supplied.
 ///
@@ -354,7 +359,7 @@ pub const PRODUCTS: &[Product] = &[
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
             // notepadandmore dist/win-unpacked/resources/app-update.yml:7-8
-            Some(AZURE_SIGNER),
+            Some(AZURE_SIGNERS),
             None,
         ),
         mac: mac(
@@ -370,7 +375,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://release.lumia.asia/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            Some(AZURE_SIGNER),
+            Some(AZURE_SIGNERS),
             None,
         ),
         mac: mac(
@@ -398,7 +403,7 @@ pub const PRODUCTS: &[Product] = &[
             Some(ExeInstaller::Nsis),
             // novagitx electron-builder.cjs:96-102 azureSignOptions
             // (AZURE_PUBLISHER_NAME), novapizza/novagitx#19
-            Some(AZURE_SIGNER),
+            Some(AZURE_SIGNERS),
             None,
         ),
         mac: mac(
@@ -443,7 +448,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-153a98778378495eb01f90435c7b392a.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            Some(AZURE_SIGNER),
+            Some(AZURE_SIGNERS),
             None,
         ),
         mac: mac(
@@ -460,7 +465,7 @@ pub const PRODUCTS: &[Product] = &[
             ManifestFormat::Yaml,
             // novaproxy scripts/write-release-manifest.mjs:45
             Some(ExeInstaller::Nsis),
-            Some(AZURE_SIGNER),
+            Some(AZURE_SIGNERS),
             None,
         ),
         mac: mac(
@@ -476,7 +481,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-f471741c70ed433f917ba138adae64f5.r2.dev/latest.yml",
             ManifestFormat::Yaml,
             Some(ExeInstaller::Nsis),
-            Some(AZURE_SIGNER),
+            Some(AZURE_SIGNERS),
             None,
         ),
         mac: mac(
@@ -889,7 +894,7 @@ fn plan(product: &Product, os: Os) -> Result<(&'static str, ManifestFormat, Targ
     let (manifest_url, format, target) = match os {
         Os::Windows => {
             let release = product.windows.ok_or_else(no_release)?;
-            let publishers = release.publishers.ok_or_else(|| {
+            let publishers = release.publishers.filter(|names| !names.is_empty()).ok_or_else(|| {
                 InstallError::MissingData(format!(
                     "Authenticode publisher for {}: no source lists the expected signer",
                     product.slug
