@@ -321,7 +321,8 @@ const autoUpdateSwitch = (on) =>
 // checking: installed apps and latest versions are still being looked up after
 // first paint; until then the page shows the cached state. checkedAt: when the
 // last lookup finished. checkFailed: that lookup, or part of it, failed.
-// verified: slugs whose installed and latest version that lookup both read.
+// verified: slugs whose latest version that lookup read, after detection
+// succeeded; a row is marked checked only if its installed version is known too.
 // releases: download size and release date per slug, from the manifests.
 // autoUpdate: the Settings switch, also shown here; its updates run as Active Downloads.
 // An update the engine has not started on yet ("starting") waits on its card as Queued.
@@ -402,7 +403,8 @@ function renderDownloads({
     `</section>`;
 
   // Only an ended check whose lookups both read the app vouches for it.
-  const isVerified = (p) => !checking && checkedAt !== null && verified.includes(p.slug);
+  const isVerified = (p) =>
+    !checking && checkedAt !== null && verified.includes(p.slug) && Boolean(installed[p.slug]?.version);
   const currentRows = current
     .map(
       (p) =>
