@@ -122,3 +122,92 @@ test("pending card version box stands out from the card, hovered or not, in both
 test("card grid changes how many cards fit per row with the window width", () => {
   assert.match(rule(".card-grid")["grid-template-columns"], /^repeat\(auto-(fill|fit), minmax\(\d+(\.\d+)?rem, 1fr\)\)$/);
 });
+
+// The page background of a theme (--bg-art), with var(--bg) written out.
+function backgroundArt(theme) {
+  return themeValue(theme, "--bg-art").replace(/var\(--bg\)/g, () => themeValue(theme, "--bg"));
+}
+
+test("NOV-136: each theme paints its own Nova background, drawn in CSS with nothing to fetch", () => {
+  // The rule for body alone, not the html, body one above it.
+  const body = css.match(/\}\s*body\s*\{([^}]*)\}/);
+  assert.ok(body, "rule body exists");
+  assert.match(body[1], /(^|;)\s*background:\s*var\(--bg-art\);/);
+  for (const theme of ["dark", "light"]) {
+    const art = backgroundArt(theme);
+    assert.match(art, /(radial|linear)-gradient\(/, `${theme}: the background is a gradient`);
+    assert.doesNotMatch(art, /url\(|image-set\(|@import/i, `${theme}: the background loads nothing`);
+  }
+  assert.notEqual(backgroundArt("dark"), backgroundArt("light"));
+});
+
+test("NOV-136: dark is novasuite's night sky and light is its paper with a dot grid", () => {
+  const dark = backgroundArt("dark");
+  assert.match(dark, /radial-gradient\([^;]*#2b1f50[^;]*#120f1c[^;]*#07060b/, "violet glow fading to the deep void");
+  assert.match(dark, /rgba\(196, 181, 253, 0?\.\d+\)/, "lavender haze");
+  assert.match(dark, /rgba\(255, 255, 255, 0?\.\d+\) 0 1px, transparent 1\.5px\)[^,]*\/ \d+px \d+px/, "tiled stars");
+
+  const light = backgroundArt("light");
+  assert.match(light, /radial-gradient\(rgba\(28, 24, 48, 0?\.\d+\) 1px, transparent 1\.2px\) 0 0 \/ 26px 26px/, "dot grid");
+  assert.match(light, /rgba\(255, 214, 140, 0?\.\d+\)/, "warm amber glow");
+  assert.match(light, /rgba\(124, 58, 237, 0?\.\d+\)/, "violet glow");
+});
+
+// WCAG 2 relative luminance and contrast ratio.
+function parseColour(text) {
+  const hex = text.match(/^#([0-9a-f]{6})$/i);
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).concat(1);
+  const rgba = text.match(/^rgba?\(([^)]*)\)$/i);
+  assert.ok(rgba, `colour ${text}`);
+  const [r, g, b, a = 1] = rgba[1].split(",").map(Number);
+  return [r, g, b, a];
+}
+
+function luminance([r, g, b]) {
+  const lin = (c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Every colour the background can show at one point: each opaque colour, under
+// any combination of its translucent layers (glows, haze, stars, dots).
+function backgroundExtremes(art) {
+  const colours = [...art.matchAll(/#[0-9a-f]{6}\b|rgba?\([^)]*\)/gi)].map((m) => parseColour(m[0]));
+  const bases = colours.filter((c) => c[3] === 1);
+  const overlays = colours.filter((c) => c[3] < 1).reverse(); // bottom layer first
+  assert.ok(bases.length && overlays.length, "background has opaque and translucent colours");
+  const result = [];
+  for (const base of bases) {
+    for (let mask = 0; mask < 1 << overlays.length; mask++) {
+      let colour = base.slice(0, 3);
+      overlays.forEach(([r, g, b, a], i) => {
+        if (mask & (1 << i)) colour = colour.map((c, k) => c * (1 - a) + [r, g, b][k] * a);
+      });
+      result.push(colour);
+    }
+  }
+  return result;
+}
+
+test("NOV-136: text, eyebrows and icons stay readable (4.5:1) everywhere on both backgrounds", () => {
+  for (const theme of ["dark", "light"]) {
+    const extremes = backgroundExtremes(backgroundArt(theme));
+    for (const name of ["--text", "--muted", "--accent"]) {
+      const fg = parseColour(themeValue(theme, name));
+      const worst = Math.min(...extremes.map((bg) => contrast(fg, bg)));
+      assert.ok(worst >= 4.5, `${theme}: ${name} reaches only ${worst.toFixed(2)}:1 on the background`);
+    }
+  }
+});
+
+test("NOV-136: cards, chips and the sidebar stay solid, so the background never shows under their text", () => {
+  for (const theme of ["dark", "light"]) {
+    for (const name of ["--card", "--card-hover", "--chip", "--sidebar"]) {
+      assert.match(themeValue(theme, name), /^#[0-9a-f]{6}$/, `${theme}: ${name} is an opaque colour`);
+    }
+  }
+});
