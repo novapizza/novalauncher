@@ -29,6 +29,17 @@ fn open_product_page(slug: String) -> Result<(), String> {
     open_in_browser(&url).map_err(|error| format!("could not open {url}: {error}"))
 }
 
+/// The Nova Suite organisation on GitHub, which Home's "Star on GitHub" opens
+/// (Stitch nova_suite_launcher_home code.html:30).
+const GITHUB_PAGE: &str = "https://github.com/novapizza";
+
+/// Opens [`GITHUB_PAGE`] in the default browser. The URL is fixed here; the
+/// webview passes nothing.
+#[tauri::command]
+fn open_github() -> Result<(), String> {
+    open_in_browser(GITHUB_PAGE).map_err(|error| format!("could not open {GITHUB_PAGE}: {error}"))
+}
+
 fn open_in_browser(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     let program = "explorer.exe";
@@ -451,6 +462,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_product_page,
+            open_github,
             first_paint,
             installed_programs,
             install_product,

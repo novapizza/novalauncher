@@ -456,14 +456,14 @@ test("falls back to a monogram icon when there is no glyph to draw", () => {
   assert.match(card(html, "x"), /class="app-icon monogram"[^>]*>N</);
 });
 
-test("home shows suite stats and explains why quick launch is empty", () => {
-  const html = renderView("home", { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "system" });
+test("home shows suite stats and a quick launch with nothing installed", () => {
+  const html = renderView("home", { snapshot, state: { filter: "all", query: "" }, versions: {}, installed: {}, themeChoice: "system" });
 
   assert.match(html, /Small tools\./);
   assert.match(html, /<strong>4<\/strong>\s*<span>apps<\/span>/);
   assert.match(html, /<strong>3<\/strong>\s*<span>ready to download<\/span>/);
   assert.match(html, /Quick Launch/);
-  assert.match(html, /novasuite has no launch data yet/);
+  assert.match(html, /No installed Nova apps were found on this computer\./);
 });
 
 // The Downloads & Updates page and the News & Changelog page have their own

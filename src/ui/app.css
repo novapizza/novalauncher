@@ -658,6 +658,9 @@ main > * + * {
 }
 
 .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   margin: 1.5rem 0;
 }
 
@@ -801,6 +804,42 @@ main > * + * {
 .home-status {
   color: var(--muted);
   font: 500 11px/14px var(--font-mono);
+}
+
+/* Home: the hero's open-source figure and the Quick Launch cards (NOV-126). */
+.hero-stats .home-open {
+  color: var(--warn);
+}
+
+.home-launch {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.home-launch:hover {
+  background: var(--card-hover);
+}
+
+.home-launch h3 {
+  margin: 0;
+  color: var(--text);
+  font: 600 18px/26px var(--font-head);
+}
+
+.home-launch p {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+}
+
+.home-launch .btn {
+  width: 100%;
 }
 
 .home-status::before {
