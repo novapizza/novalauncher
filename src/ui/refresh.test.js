@@ -298,6 +298,9 @@ test("launcher left running: a release published meanwhile turns Launch into Upd
 // NOV-120: the same scenario through the handler main.js runs on window focus
 // and visibilitychange. Before NOV-106 that handler only looked up installed
 // apps, so the latest versions stayed as read at start and the card kept Launch.
+// Lets reads the handler started (it does not return them) finish.
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
 function trayLauncher() {
   const installed = { nmtr: { version: "0.1.3", location: "" } };
   const published = { nmtr: "0.1.3" };
@@ -319,15 +322,16 @@ function trayLauncher() {
 }
 
 test("window shown again: an installed app older than a release published meanwhile shows Update, not Launch", async () => {
-  const { app, clock, refresher, published } = trayLauncher();
+  const { app, clock, reads, refresher, published } = trayLauncher();
   await refresher.refreshIfStale(); // Start-up read.
   assert.match(app.card(), /data-action="launch"/);
 
   published.nmtr = "1.0.6";
   clock.now = 3 * 60 * MINUTE;
   app.shown(); // Window shown again from the tray.
-  await refresher.refreshIfStale(); // Settles the read the handler started (same promise within 15 minutes).
+  await settled();
 
+  assert.deepEqual(reads, [0, 3 * 60 * MINUTE], "the handler itself re-read the latest versions");
   assert.match(app.card(), /Update · v1\.0\.6<.*data-action="update"[^>]*>Update</s);
   assert.doesNotMatch(app.card(), /data-action="launch"/);
 });
@@ -349,7 +353,7 @@ test("window shown again: a failed re-read is logged, not thrown", async () => {
   });
 
   shown();
-  await new Promise((resolve) => setImmediate(resolve));
+  await settled();
 
   assert.equal(errors.length, 1);
   assert.equal(errors[0][0], "novalauncher: version refresh failed");
