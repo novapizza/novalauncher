@@ -274,6 +274,34 @@ function footer() {
 // The two products the Home design's What's New card names (NOV-113).
 export const WHATS_NEW = ["novafinder", "novaproxy"];
 
+// The three release notes the Home design's Latest Release Notes shows (NOV-126).
+const LATEST_NOTES = ["novaproxy", "novafinder", "nmtr"];
+
+const hasReleaseOn = (p, platform) => isReleased(p) && Boolean(p.version.manifests?.[platform]);
+
+// The design's products when each has a release on this platform (or the
+// platform is unknown); otherwise the `count` products with the newest release
+// on this platform. Without a release date yet, the design's products come
+// first, then catalog order. So What's New never shows a product this OS has no
+// release of (NOV-126: NovaFinder is macOS-only).
+function pickReleases(products, design, count, { platform, releases }) {
+  const designed = design.map((slug) => products.find((p) => p.slug === slug)).filter(Boolean);
+  if (!platform || designed.every((p) => hasReleaseOn(p, platform))) return designed;
+  const date = (p) => Date.parse(own(releases, p.slug)?.releaseDate) || -Infinity;
+  const rank = (p) => (LATEST_NOTES.includes(p.slug) ? LATEST_NOTES.indexOf(p.slug) : LATEST_NOTES.length);
+  return products
+    .filter((p) => hasReleaseOn(p, platform))
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => date(b.p) - date(a.p) || rank(a.p) - rank(b.p) || a.i - b.i)
+    .slice(0, count)
+    .map(({ p }) => p);
+}
+
+// The products whose release notes Home shows; main.js reads these after Home is painted.
+export function latestReleaseSlugs(products, { platform = null, releases = {} } = {}) {
+  return pickReleases(products, LATEST_NOTES, LATEST_NOTES.length, { platform, releases }).map((p) => p.slug);
+}
+
 // The coming-soon product the Home design shows a preview card for.
 const COMING_SOON = "cirrus";
 
@@ -326,25 +354,63 @@ function comingSoonCard(p, versions) {
   );
 }
 
-function renderHome({ snapshot, versions = {}, changelogs = {}, releases = {}, now = new Date() }) {
+// Quick Launch: the installed apps this OS can launch (installed.js lookup),
+// with the All Apps card's launch action. checking: the first lookup after
+// start has not ended, so an empty cache does not yet mean nothing is installed.
+function quickLaunch(products, { installed, platform, checking }) {
+  const apps = products.filter((p) => own(installed, p.slug) && canLaunch(p, platform));
+  let row = `<div class="card-grid">${apps.map((p) => launchCard(p, installed[p.slug])).join("")}</div>`;
+  if (!apps.length && checking) row = `<div class="empty-state">Looking for installed apps…</div>`;
+  else if (!apps.length) {
+    row =
+      `<div class="empty-state">No installed Nova apps were found on this computer. ` +
+      `<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps</button></div>`;
+  }
+  return (
+    `<section class="app-section" data-section="quick-launch"><div class="section-head"><div><span class="eyebrow">01 / Installed</span><h2>Quick Launch</h2></div></div>` +
+    `${row}</section>`
+  );
+}
+
+function launchCard(p, app) {
+  const version = app.version ? `<span class="home-version mono">v${esc(app.version)}</span>` : "";
+  return (
+    `<article class="home-launch" data-slug="${esc(p.slug)}"><div class="card-top">${renderIcon(p)}${version}</div>` +
+    `<h3>${esc(p.name)}</h3><p class="muted">${esc(p.blurb)} ${esc(p.short)}</p>` +
+    `<button class="btn btn-secondary" type="button" data-action="launch" data-slug="${esc(p.slug)}">Launch</button></article>`
+  );
+}
+
+function renderHome({
+  snapshot,
+  versions = {},
+  installed = {},
+  platform = null,
+  checking = false,
+  changelogs = {},
+  releases = {},
+  now = new Date(),
+}) {
   const { products, groups } = snapshot;
   const ready = products.filter(isReleased).length;
-  const featured = WHATS_NEW.map((slug) => products.find((p) => p.slug === slug)).filter(Boolean);
+  const featured = pickReleases(products, WHATS_NEW, WHATS_NEW.length, { platform, releases });
+  const notes = latestReleaseSlugs(products, { platform, releases }).map((slug) => products.find((p) => p.slug === slug));
   const cirrus = products.find((p) => p.slug === COMING_SOON && !isReleased(p));
   return (
     `<section class="home-grid"><div class="hero"><span class="chip mono">Open source · Cross-platform</span>` +
     `<h1>Small tools. <span class="accent">Rising stars.</span></h1>` +
     `<p class="lead">Nova Suite is a family of desktop apps for developers and everyday work. Each one does a single job well.</p>` +
-    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">Explore the apps</button></div>` +
+    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">Explore the apps</button>` +
+    `<button class="btn btn-secondary" type="button" data-action="open-github">Star on GitHub</button></div>` +
     `<div class="hero-stats"><div><strong>${products.length}</strong> <span>apps</span></div>` +
-    `<div><strong>${ready}</strong> <span>ready to download</span></div></div></div>` +
+    `<div><strong>${ready}</strong> <span>ready to download</span></div>` +
+    `<div><strong class="home-open">100%</strong> <span>open source</span></div></div></div>` +
     whatsNewCard(featured, versions) +
     `</section>` +
-    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">01 / Installed</span><h2>Quick Launch</h2></div></div>` +
-    `<div class="empty-state">Quick Launch lists installed apps, which can't be detected yet: ${esc(NO_LAUNCH_DATA)}.</div></section>` +
+    quickLaunch(products, { installed, platform, checking }) +
     `<section class="app-section" data-section="home-releases"><div class="section-head"><div><span class="eyebrow">02 / Changelog &amp; Roadmap</span>` +
     `<h2>Recently Updated &amp; News</h2></div></div><div class="home-split">` +
-    `<div class="home-notes"><h3>Latest Release Notes</h3>${featured.map((p) => releaseNote(p, { groups, versions, changelogs, releases, now })).join("")}</div>` +
+    `<div class="home-notes"><h3>Latest Release Notes</h3>${notes.map((p) => releaseNote(p, { groups, versions, changelogs, releases, now })).join("")}</div>` +
     `${cirrus ? comingSoonCard(cirrus, versions) : ""}</div></section>` +
     footer()
   );

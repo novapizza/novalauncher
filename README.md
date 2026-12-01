@@ -425,21 +425,42 @@ run.
 The **Home** item in the sidebar follows the Stitch design
 `nova_suite_launcher_home` (NOV-113):
 
+- **Hero.** "Explore the apps" opens All Apps; **Star on GitHub** opens
+  `https://github.com/novapizza` in the browser (the `open_github` command,
+  which takes no input). The figures are the number of apps, how many are
+  ready to download, and "100% open source".
 - **What's New.** The two products the design names, NovaFinder and
   NovaProxy, with their badge (NovaFinder's "Beta"), their latest version
   once the release manifests have been read, and their catalog description.
+  This pair is kept only when both have a release for this computer's OS
+  (macOS). Otherwise (on Windows, NovaFinder is macOS-only) it shows the two
+  products with the newest release for this OS, by the release date in their
+  manifests. Until those dates are read, the design's products that have a
+  release for this OS come first, then catalog order; so on Windows it shows
+  NovaProxy and nmtr at first, and may change once the manifests are read.
+  A product without a release for this OS is never shown.
+- **Quick Launch.** The installed apps (from the same lookup as the cards)
+  that this OS can launch, each with its installed version and a
+  **Launch** button that does what the card's Launch button does. While the
+  first lookup after start runs and nothing is cached, it says "Looking for
+  installed apps…"; when nothing is found, it says so and offers **Browse
+  all apps**. The lookup runs after first paint, and the row fills when it
+  ends.
 - **Recently Updated & News > Latest Release Notes.** The release notes of
-  the same two products, with the release date when the manifest gives one.
+  three products, with the release date when the manifest gives one: the
+  design's NovaProxy, NovaFinder and nmtr when all three have a release for
+  this OS, otherwise the three with the newest release for this OS (picked
+  as for What's New).
   They come from the same `release_notes` lookup as **View Changelog** on the
   Downloads & Updates page, so they look and fall back the same way: the
   GitHub release text when the engine could read it (made safe the same
   way), else the release link or the manifest's own notes. When the notes
-  cannot be read at all (for example NovaFinder, which has no Windows
-  release), the note says why and offers a button that opens the product's
-  novasuite page. Home is drawn first, with "Loading release notes…"; the
-  notes are read only after that, each time Home is shown until they have
-  been read once (a failed read is tried again). Notes read here are kept
-  for View Changelog, and the other way round.
+  cannot be read at all (for example offline), the note says why and offers
+  a button that opens the product's novasuite page. Home is drawn first,
+  with "Loading release notes…"; the notes are read only after that, each
+  time Home is shown (or the release dates arrive while it is shown) until
+  they have been read once (a failed read is tried again). Notes read here
+  are kept for View Changelog, and the other way round.
 - **Nova Cirrus.** A "Coming Soon" card with the catalog's text and status
   ("In development"). **Notify Me** opens the Nova Cirrus page on
   novasuite: the launcher has no way to sign anyone up for a notification.

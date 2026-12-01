@@ -2,7 +2,7 @@
 // bundled novasuite snapshot and cached versions are painted first, with no
 // network on that path; versions are refreshed only after first paint.
 import catalog from "./catalog.data.js";
-import { WHATS_NEW, findUpdates, renderView, timeAgo } from "./view.js";
+import { findUpdates, latestReleaseSlugs, renderView, timeAgo } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import {
   createVersionRefresher,
@@ -99,7 +99,14 @@ function go(view) {
   render();
   main.scrollTop = 0;
   // Home is painted first (release notes "Loading…"); its release notes are read after.
-  if (view === "home") requestAnimationFrame(() => WHATS_NEW.forEach((slug) => changelogs.load(slug)));
+  if (view === "home") requestAnimationFrame(loadHomeNotes);
+}
+
+// The release notes Home shows depend on this OS and the release dates read
+// from the manifests, so they are read again (once each) when those arrive.
+function loadHomeNotes() {
+  if (state.view !== "home") return;
+  latestReleaseSlugs(catalog.products, { platform, releases }).forEach((slug) => changelogs.load(slug));
 }
 
 const DOWNLOAD_CONTROLS = new Set(["pause", "resume", "cancel"]);
@@ -146,6 +153,12 @@ document.addEventListener("click", (event) => {
     invoke("open_product_page", { slug: target.dataset.slug }).catch((error) => {
       console.error("novalauncher: open_product_page failed", error);
       showToast(`Could not open the download page: ${error}`);
+    });
+  }
+  if (target.dataset.action === "open-github") {
+    invoke("open_github").catch((error) => {
+      console.error("novalauncher: open_github failed", error);
+      showToast(`Could not open GitHub: ${error}`);
     });
   }
 });
@@ -208,6 +221,7 @@ async function refreshLater() {
     versions = { ...versions, ...fresh };
     saveVersionCache(storage, versions);
     render();
+    loadHomeNotes();
   }
   return { ok: failed.length === 0, read: Object.keys(fresh) };
 }
