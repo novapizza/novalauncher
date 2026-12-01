@@ -868,6 +868,31 @@ main > * + * {
   padding-left: 1.25rem;
 }
 
+/* The GitHub release text (NOV-109): long text scrolls, long words and URLs wrap. */
+.dl-changelog-body {
+  display: grid;
+  gap: 0.5rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.dl-changelog-body h4 {
+  margin: 0.25rem 0 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dl-changelog-body strong,
+.dl-changelog-body code {
+  color: var(--text);
+}
+
+.dl-changelog-body code {
+  font: 11px/1.4 var(--font-mono);
+}
+
 .dl-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));

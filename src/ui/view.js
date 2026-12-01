@@ -2,6 +2,7 @@
 // Every value from novasuite goes through esc(): text is shown as text, never
 // as HTML (NOV-002 "Injection safety").
 import { isNewerVersion } from "./version.js";
+import { releaseBodyHtml } from "./release-body.js";
 
 const PLATFORM_SHORT = { mac: "Mac", windows: "Win", linux: "Linux", web: "Web" };
 const PLATFORM_FILTERS = [
@@ -406,6 +407,9 @@ function changelogPanel(changelog) {
   let body = `<p class="muted">Loading release notes…</p>`;
   if (changelog.state === "error") {
     body = `<p class="install-status error" role="alert">Could not read the release notes: ${esc(changelog.message)}</p>`;
+  } else if (changelog.state === "ready" && changelog.changelog) {
+    // The GitHub release text (NOV-109): untrusted markdown, made safe by releaseBodyHtml.
+    body = `<div class="dl-changelog-body">${releaseBodyHtml(changelog.changelog)}</div>`;
   } else if (changelog.state === "ready") {
     const points = (changelog.notes ?? "")
       .split(/\r?\n/)
