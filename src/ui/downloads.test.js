@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as view from "./view.js";
 import { createChangelogs } from "./changelog.js";
+import { createInstaller } from "./install.js";
 
 const { renderView } = view;
 const findUpdates = (...args) => view.findUpdates(...args);
@@ -227,16 +228,86 @@ test("summary: has the auto-update switch, wired like the Settings one, on when 
   assert.doesNotMatch(page({ autoUpdate: true }), /Auto-update is on/);
 });
 
-test("pending updates: an update that waits for the engine to start stays pending and says Queued", () => {
+// NOV-123: a queued update is also listed under Active Downloads, so the page
+// never says "Nothing is downloading." while an update waits for the engine.
+test("pending updates: an update that waits for the engine to start stays pending, says Queued, and is listed as active", () => {
   const html = page({ installs: { novapad: { state: "starting", percent: null, update: true } } });
   const pending = section(html, "pending");
 
   assert.deepEqual(slugsIn(pending), ["novapad", "novagitx"]);
   assert.match(pending, /<button class="btn btn-ghost" type="button" disabled>Queued<\/button>/);
   assert.doesNotMatch(pending, /data-slug="novapad">Update</);
-  assert.deepEqual(slugsIn(section(html, "active")), []);
-  assert.doesNotMatch(html, /active download/);
+  assert.deepEqual(slugsIn(section(html, "active")), ["novapad"]);
+  assert.match(html, /class="dl-chip">1 active download</);
   assert.match(pending, />1 ready</);
+});
+
+test("active downloads: a queued update shows as starting, with an unknown progress and no Pause or Cancel", () => {
+  const row = activeRow(section(page({ installs: { novapad: { state: "starting", percent: null, update: true } } }), "active"), "novapad");
+
+  assert.match(row, /<progress class="install-progress" max="100" aria-label="Updating NovaPad"><\/progress>/);
+  assert.match(row, /class="install-status"[^>]*>Starting…</);
+  assert.match(row, /<button class="btn btn-ghost" type="button" disabled>Updating…<\/button>/);
+  assert.doesNotMatch(row, /data-action=/);
+});
+
+test("active downloads: says nothing is downloading only while nothing is queued or running", () => {
+  const empty = /Nothing is downloading\./;
+  const queued = { state: "starting", percent: null, update: true };
+
+  assert.match(section(page(), "active"), empty);
+  assert.doesNotMatch(section(page({ installs: { novapad: queued } }), "active"), empty);
+  assert.doesNotMatch(section(page({ installs: { novapad: { ...queued, state: "downloading", percent: 3 } } }), "active"), empty);
+  assert.match(section(page({ installs: { novapad: { state: "error", message: "x", update: true } } }), "active"), empty);
+});
+
+test("update flow: the card and Active Downloads follow an update from Queued through progress to done or failed", async () => {
+  let emit;
+  const runs = [];
+  const installer = createInstaller({
+    invoke: () => {
+      const run = {};
+      run.promise = new Promise((resolve, reject) => Object.assign(run, { resolve, reject }));
+      runs.push(run);
+      return run.promise;
+    },
+    listen: async (_event, handler) => {
+      emit = (payload) => handler({ payload });
+    },
+    onChange: () => {},
+    onInstalled: () => new Promise(() => {}), // Detection has not looked again yet.
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const now = () => page({ installs: installer.states() });
+
+  installer.install("novapad", { update: true });
+  await settle();
+  let html = now();
+  assert.match(pendingCard(html, "novapad"), /disabled>Queued<\/button>/);
+  assert.deepEqual(slugsIn(section(html, "active")), ["novapad"]);
+  assert.doesNotMatch(section(html, "active"), /Nothing is downloading/);
+
+  emit({ productId: "novapad", state: "downloading", percent: 40 });
+  html = now();
+  assert.deepEqual(slugsIn(section(html, "active")), ["novapad"]);
+  assert.match(activeRow(section(html, "active"), "novapad"), /Downloading 40%/);
+  assert.deepEqual(slugsIn(section(html, "pending")), ["novagitx"]);
+
+  runs[0].resolve();
+  await settle();
+  html = now();
+  assert.match(pendingCard(html, "novapad"), /class="install-status success" role="status">Updated</);
+  assert.match(section(html, "active"), /Nothing is downloading\./);
+
+  installer.install("novagitx", { update: true });
+  await settle();
+  assert.deepEqual(slugsIn(section(now(), "active")), ["novagitx"]);
+  runs[1].reject("signature bad");
+  await settle();
+  html = now();
+  assert.match(pendingCard(html, "novagitx"), /Update failed: signature bad</);
+  assert.match(pendingCard(html, "novagitx"), /data-action="update" data-slug="novagitx">Retry</);
+  assert.match(section(html, "active"), /Nothing is downloading\./);
 });
 
 test("summary: Update All says Updating All… while updates run and none is left to start", () => {

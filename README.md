@@ -532,7 +532,8 @@ same catalog, installed-app lookup and install engine as the cards:
   manifest: installed and new version, and an **Update** button. It runs the
   same install engine as Update on the card, with the same progress, failure
   and Retry states. Until the engine reports its first step, the button says
-  **Queued**; from then on, the app is listed under Active Downloads. The
+  **Queued** and the app is already listed under Active Downloads as
+  "Starting…"; from then on, only Active Downloads shows it. The
   card also shows the download size and "Released … ago" when the release
   manifest gives them (see below). **View Changelog** opens the release
   notes under the card, one point per line, and closes them again. They are
