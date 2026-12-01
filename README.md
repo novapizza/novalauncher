@@ -249,6 +249,7 @@ so the values pinned are the ones a file on the development machine shows
 | NovaKey | `Creativeforce.io, Inc.` | leaf certificate of `novakey/build/NovaKey.exe` (the file its release zips) |
 | NovaPad | `CreativeForce inc` | `publisherName: CN=CreativeForce inc` in `notepadandmore/dist/win-unpacked/resources/app-update.yml`, which electron-builder copies from `AZURE_PUBLISHER_NAME` |
 | nmtr, NovaProxy, NovaQuire | `CreativeForce inc` | the `AZURE_PUBLISHER_NAME` secret (`CN=CreativeForce Inc`), written the way the certificate spells it (see below) |
+| NovaGitX | `CreativeForce inc` | the same secret: its Windows build signs through electron-builder `azureSignOptions` since novapizza/novagitx#19 (`electron-builder.cjs:96-102`); `CSC_LINK` is for its macOS job only |
 
 The value is the common name of the signing certificate, which is what
 Windows shows as the signer. The check compares it exactly, case included,
@@ -270,16 +271,12 @@ So today Install can run on:
 
 | OS | Apps |
 |---|---|
-| Windows | Lumia, NovaKey, NovaPad, nmtr, NovaProxy, NovaQuire |
+| Windows | Lumia, NovaKey, NovaPad, NovaGitX, nmtr, NovaProxy, NovaQuire |
 | macOS | NovaPad, Lumia, NovaFinder, NovaGitX, nmtr, NovaProxy, NovaQuire |
 
 Every other install stops at once with a "cannot install, missing data"
 error, before anything is downloaded:
 
-- **NovaGitX on Windows**: no publisher is pinned. Its Windows build signs
-  with `CSC_LINK`, the Apple Developer ID certificate its macOS job uses,
-  not the Azure certificate, so `AZURE_PUBLISHER_NAME` is not its signer.
-  It needs its own signer's common name, or an Azure-signed build.
 - **NovaClipboard, and NovaKey on macOS**: blocked. A Sparkle appcast
   carries no hash, only an edSignature, and novasuite does not publish the
   Sparkle public key to check it with. A Team ID would not unblock them, so
