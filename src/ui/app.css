@@ -46,6 +46,14 @@
   --btn-update-bg: #eedb79;
   --btn-update-text: #07060b;
   --shadow: none;
+  /* novasuite's night sky (home hero): a violet glow fading into the deep void,
+     a faint lavender and cyan milky-way band and two tiles of dim stars. */
+  --bg-art:
+    radial-gradient(circle at 30% 40%, rgba(255, 255, 255, 0.08) 0 1px, transparent 1.5px) 0 0 / 173px 173px,
+    radial-gradient(circle at 70% 65%, rgba(255, 255, 255, 0.05) 0 1px, transparent 1.5px) 0 0 / 241px 241px,
+    linear-gradient(163deg, transparent 32%, rgba(196, 181, 253, 0.07) 46%, rgba(165, 243, 252, 0.04) 56%, transparent 70%),
+    radial-gradient(1200px 720px at 72% 30%, #2b1f50 0%, #120f1c 46%, #07060b 100%),
+    var(--bg);
 }
 
 [data-theme="light"] {
@@ -83,6 +91,13 @@
   --btn-update-bg: #f59e0b;
   --btn-update-text: #111827;
   --shadow: 0 8px 30px -4px rgba(17, 24, 39, 0.04), 0 2px 6px -1px rgba(17, 24, 39, 0.02);
+  /* novasuite's daylight paper (home hero): its 26px dot grid and warm amber
+     glow, with a violet glow from the Stitch accent, on the alabaster canvas. */
+  --bg-art:
+    radial-gradient(rgba(28, 24, 48, 0.035) 1px, transparent 1.2px) 0 0 / 26px 26px,
+    radial-gradient(900px 560px at 88% -10%, rgba(124, 58, 237, 0.035), transparent 70%),
+    radial-gradient(760px 540px at 76% 100%, rgba(255, 214, 140, 0.15), transparent 70%),
+    var(--bg);
 }
 
 * {
@@ -98,7 +113,7 @@ body {
 body {
   display: grid;
   grid-template-columns: 16rem 1fr;
-  background: var(--bg);
+  background: var(--bg-art); /* CSS only: painted with the first frame, nothing to fetch. */
   color: var(--text);
   font: 400 14px/20px var(--font-body);
   overflow: hidden;
