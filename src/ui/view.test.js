@@ -466,10 +466,10 @@ test("home shows suite stats and explains why quick launch is empty", () => {
   assert.match(html, /novasuite has no launch data yet/);
 });
 
-test("downloads and news explain which novasuite data is missing", () => {
+// The Downloads & Updates page has its own tests (downloads.test.js).
+test("news explains which novasuite data is missing", () => {
   const opts = { snapshot, state: { filter: "all", query: "" }, versions: {}, themeChoice: "system" };
 
-  assert.match(renderView("downloads", opts), /installed version/);
   assert.match(renderView("news", opts), /no changelog/);
 });
 
