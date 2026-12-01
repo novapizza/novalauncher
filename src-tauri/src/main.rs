@@ -237,7 +237,8 @@ async fn installed_programs() -> Result<Vec<Program>, String> {
 /// Installs a Nova product from its release manifest (NOV-071). Contract, for
 /// the UI: `invoke('install_product', { productId })` resolves when the app is
 /// installed and rejects with a message; progress arrives as
-/// `install-progress` events `{ productId, state, percent?, message? }`.
+/// `install-progress` events `{ productId, state, percent?, downloadedBytes?,
+/// totalBytes?, bytesPerSecond?, message? }`.
 /// Details in `install/mod.rs`. Async and on a blocking thread, so a download
 /// never holds up the window or first paint.
 #[tauri::command]
@@ -261,6 +262,44 @@ async fn install_product(app: tauri::AppHandle, product_id: String) -> Result<()
     })
     .await
     .map_err(|error| format!("install stopped unexpectedly: {error}"))?
+    .map_err(|error| error.to_string())
+}
+
+/// Cancels a running install (NOV-103): `invoke('cancel_install', { productId })`.
+/// The install ends with a `cancelled` event and its download is deleted.
+/// Rejects when the product is not installing or its installer already runs.
+#[tauri::command]
+fn cancel_install(product_id: String) -> Result<(), String> {
+    install::cancel(&product_id).map_err(|error| error.to_string())
+}
+
+/// Pauses a running install (NOV-103): `invoke('pause_install', { productId })`.
+/// It holds at its next downloaded chunk and sends a `paused` event. Rejects
+/// as `cancel_install` does.
+#[tauri::command]
+fn pause_install(product_id: String) -> Result<(), String> {
+    install::pause(&product_id).map_err(|error| error.to_string())
+}
+
+/// Resumes a paused install (NOV-103): `invoke('resume_install', { productId })`.
+#[tauri::command]
+fn resume_install(product_id: String) -> Result<(), String> {
+    install::resume(&product_id).map_err(|error| error.to_string())
+}
+
+/// Release notes of a product's latest release, for View Changelog (NOV-103):
+/// `invoke('release_notes', { productId })` resolves to `{ version, notes }`
+/// (each a string or null) read from the release manifest the install uses.
+/// On a blocking thread, as it fetches the manifest.
+#[tauri::command]
+async fn release_notes(product_id: String) -> Result<serde_json::Value, String> {
+    let os = install::Os::current().ok_or("release notes are only read on Windows and macOS")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        install::release_notes(install::PRODUCTS, &product_id, os, &install::RealSystem)
+    })
+    .await
+    .map_err(|error| format!("reading release notes stopped unexpectedly: {error}"))?
+    .map(|notes| notes.payload())
     .map_err(|error| error.to_string())
 }
 
@@ -401,6 +440,10 @@ fn main() {
             first_paint,
             installed_programs,
             install_product,
+            cancel_install,
+            pause_install,
+            resume_install,
+            release_notes,
             launch_product
         ])
         .run(tauri::generate_context!())

@@ -24,9 +24,18 @@
 //! window.__TAURI__.event.listen('install-progress', ({ payload }) => { ... })
 //! ```
 //!
-//! Payload: `{ productId, state, percent?, message? }`, `state` being one of
-//! - `"downloading"` with `percent`: an integer 0–100, or `null` when the
-//!   server sends no size. Sent each time the whole percent changes.
+//! Payload: `{ productId, state, percent?, downloadedBytes?, totalBytes?,
+//! bytesPerSecond?, message? }`, `state` being one of
+//! - `"downloading"` with
+//!   - `percent`: an integer 0–100, or `null` when the server sends no size;
+//!   - `downloadedBytes`: bytes received so far;
+//!   - `totalBytes`: the download's size, or `null` when not sent;
+//!   - `bytesPerSecond`: the speed over the last full second, or `null`
+//!     during the first second (and the first second after a pause).
+//!
+//!   Sent each time the whole percent changes, and at least every half
+//!   second while bytes arrive.
+//! - `"paused"`: the install holds until `resume_install` or `cancel_install`.
 //! - `"verifying"`: the hash check; on Windows also the Authenticode check
 //!   (of the installer, or of the exe inside a zip).
 //! - `"installing"`: the silent installer, the unzip or the copy runs. On
@@ -34,10 +43,24 @@
 //!   runs in this state, on the staged copy of the app, so that what is
 //!   checked is what lands; a failed check there ends in `"error"`.
 //! - `"done"`: installed.
+//! - `"cancelled"`: stopped by `cancel_install`; the download was deleted.
 //! - `"error"` with `message`: text that can be shown to the user.
 //!
-//! Every accepted call ends with exactly one `"done"` or `"error"` event; an
-//! unknown product also gets an `"error"` event.
+//! Every accepted call ends with exactly one `"done"`, `"cancelled"` or
+//! `"error"` event; an unknown product also gets an `"error"` event.
+//!
+//! **Commands** `pause_install`, `resume_install`, `cancel_install`
+//! (`{ productId }`, NOV-103) act on a running install at its next
+//! checkpoint: each downloaded chunk, and the moment before `"installing"`.
+//! They reject when the product is not installing, and pause and cancel also
+//! once `"installing"` was sent: a running installer is never stopped
+//! halfway. Hash and signature checks are never skipped; cancel only ends
+//! the install early. A pause keeps the HTTP connection open, so a long
+//! pause can end in a download error when the server or the one-hour
+//! download timeout closes it.
+//!
+//! **Command** `release_notes` (`{ productId }`, NOV-103) resolves to
+//! `{ version, notes }` (see [`ReleaseNotes`]).
 //!
 //! # Security rules
 //!
@@ -53,12 +76,14 @@
 //! - Missing data (hash, publisher, silent switch, Team ID) is never guessed:
 //!   the install stops with [`InstallError::MissingData`] before any download.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use reqwest::Url;
@@ -85,9 +110,11 @@ const APPCAST_GAP: &str = "hash: a Sparkle appcast carries only an edSignature, 
 /// One step of an install, as sent to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Progress {
-    Downloading { percent: Option<u8> },
+    Downloading { percent: Option<u8>, downloaded: u64, total: Option<u64>, bytes_per_second: Option<u64> },
     Verifying,
     Installing,
+    Paused,
+    Cancelled,
     Done,
     Error(String),
 }
@@ -99,12 +126,19 @@ impl Progress {
             Progress::Downloading { .. } => "downloading",
             Progress::Verifying => "verifying",
             Progress::Installing => "installing",
+            Progress::Paused => "paused",
+            Progress::Cancelled => "cancelled",
             Progress::Done => "done",
             Progress::Error(_) => "error",
         };
         let mut payload = serde_json::json!({ "productId": product_id, "state": state });
         match self {
-            Progress::Downloading { percent } => payload["percent"] = serde_json::json!(percent),
+            Progress::Downloading { percent, downloaded, total, bytes_per_second } => {
+                payload["percent"] = serde_json::json!(percent);
+                payload["downloadedBytes"] = serde_json::json!(downloaded);
+                payload["totalBytes"] = serde_json::json!(total);
+                payload["bytesPerSecond"] = serde_json::json!(bytes_per_second);
+            }
             Progress::Error(message) => payload["message"] = serde_json::json!(message),
             _ => {}
         }
@@ -128,6 +162,12 @@ pub enum InstallError {
     HashMismatch,
     Signature(String),
     Install(String),
+    /// The user cancelled the install before its installer ran.
+    Cancelled,
+    /// Pause, resume or cancel for a product that is not being installed.
+    NotRunning(String),
+    /// Pause or cancel once the installer runs, which cannot be stopped safely.
+    Installing(String),
 }
 
 impl std::fmt::Display for InstallError {
@@ -149,6 +189,11 @@ impl std::fmt::Display for InstallError {
                 write!(f, "signature check failed: {detail}; the download was deleted")
             }
             InstallError::Install(detail) => write!(f, "install failed: {detail}"),
+            InstallError::Cancelled => write!(f, "the install was cancelled; the download was deleted"),
+            InstallError::NotRunning(id) => write!(f, "{id} is not being installed"),
+            InstallError::Installing(id) => {
+                write!(f, "{id} is already running its installer; it can no longer be paused or cancelled")
+            }
         }
     }
 }
@@ -516,14 +561,17 @@ pub trait System {
     /// GET over HTTPS into the new file `dest`; fails above `max_bytes`.
     /// Calls `progress(0, total)` once the response starts, then
     /// `progress(done, total)` as bytes arrive; `total` is `None` when the
-    /// server sends no size.
+    /// server sends no size. Stops with an error as soon as `progress`
+    /// returns `Break`. `progress` may block (a paused download).
     fn download(
         &self,
         url: &Url,
         dest: &Path,
         max_bytes: u64,
-        progress: &mut dyn FnMut(u64, Option<u64>),
+        progress: &mut dyn FnMut(u64, Option<u64>) -> ControlFlow<()>,
     ) -> Result<(), String>;
+    /// The clock the download speed is measured with.
+    fn now(&self) -> Instant;
     /// Folder the per-install temp folder is created in.
     fn temp_root(&self) -> PathBuf;
     /// Entry names of a zip, as stored.
@@ -783,6 +831,145 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
 }
 
+const APPCAST_NOTES_GAP: &str = "release notes are only read from latest.yml or latest.json, not a Sparkle appcast";
+
+/// A product's latest release as View Changelog shows it (NOV-103), read
+/// from the release manifest the install uses: electron-builder's
+/// `releaseNotes`, else the `notes` of NovaProxy and NovaQuire (a link to
+/// their release page) and of NovaKey's latest.json. Plain text; the UI must
+/// never render it as HTML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseNotes {
+    pub version: Option<String>,
+    pub notes: Option<String>,
+}
+
+impl ReleaseNotes {
+    /// The `release_notes` command's value (see the module docs).
+    pub fn payload(&self) -> serde_json::Value {
+        serde_json::json!({ "version": self.version, "notes": self.notes })
+    }
+}
+
+/// Reads the release notes of `product_id` for `os` from its manifest.
+pub fn release_notes(
+    products: &[Product],
+    product_id: &str,
+    os: Os,
+    system: &dyn System,
+) -> Result<ReleaseNotes, InstallError> {
+    let product = find_product(products, product_id)?;
+    let release = match os {
+        Os::Windows => product.windows.map(|release| (release.manifest_url, release.format)),
+        Os::Mac => product.mac.map(|release| (release.manifest_url, release.format)),
+    };
+    let (manifest_url, format) = release
+        .ok_or_else(|| InstallError::NoRelease(format!("{} has no {} release", product.slug, os.label())))?;
+    if format == ManifestFormat::Appcast {
+        return Err(InstallError::Unsupported(APPCAST_NOTES_GAP.into()));
+    }
+    let (_, text) = fetch_manifest(system, manifest_url)?;
+    parse_release_notes(&text, format)
+}
+
+pub fn parse_release_notes(text: &str, format: ManifestFormat) -> Result<ReleaseNotes, InstallError> {
+    use serde_json::Value;
+    match format {
+        ManifestFormat::Yaml => Ok(yaml_release_notes(text)),
+        ManifestFormat::Json => {
+            let root: Value = serde_json::from_str(text)
+                .map_err(|error| InstallError::Manifest(format!("not valid JSON: {error}")))?;
+            let root = root.as_object().ok_or_else(|| InstallError::Manifest("not a JSON object".into()))?;
+            let text = |key: &str| {
+                root.get(key).and_then(Value::as_str).filter(|value| !value.trim().is_empty()).map(str::to_owned)
+            };
+            Ok(ReleaseNotes { version: text("version"), notes: text("notes") })
+        }
+        ManifestFormat::Appcast => Err(InstallError::Unsupported(APPCAST_NOTES_GAP.into())),
+    }
+}
+
+/// Top-level `version`, `releaseNotes` and `notes` only: platform blocks
+/// may carry keys of the same name.
+fn yaml_release_notes(text: &str) -> ReleaseNotes {
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut version, mut release_notes, mut notes) = (None, None, None);
+    for (i, line) in lines.iter().enumerate() {
+        if line.starts_with([' ', '\t', '-', '#']) {
+            continue;
+        }
+        let Some((key, raw)) = line.split_once(':') else { continue };
+        let slot = match key.trim() {
+            "version" => &mut version,
+            "releaseNotes" => &mut release_notes,
+            "notes" => &mut notes,
+            _ => continue,
+        };
+        *slot = yaml_scalar(raw.trim(), &lines[i + 1..]).filter(|value| !value.trim().is_empty());
+    }
+    ReleaseNotes { version, notes: release_notes.or(notes) }
+}
+
+/// A YAML scalar: quoted, a `|` block over the indented lines that follow,
+/// or plain with a trailing ` #` comment removed.
+fn yaml_scalar(raw: &str, following: &[&str]) -> Option<String> {
+    match raw.chars().next() {
+        Some('"') => double_quoted(&raw[1..]),
+        Some('\'') => single_quoted(&raw[1..]),
+        Some('|' | '>') => Some(block_scalar(following)),
+        _ => Some(raw.split(" #").next().unwrap_or("").trim().to_owned()),
+    }
+}
+
+/// The text after the opening `"`, up to the closing one; `None` if unclosed.
+fn double_quoted(body: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// The text after the opening `'`, up to the closing one, `''` being a
+/// quote; `None` if unclosed.
+fn single_quoted(body: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\'' {
+            out.push(c);
+        } else if chars.next_if_eq(&'\'').is_some() {
+            out.push('\'');
+        } else {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// The indented lines of a block, less the first line's indent, without
+/// trailing blank lines.
+fn block_scalar(following: &[&str]) -> String {
+    let body: Vec<&str> = following
+        .iter()
+        .take_while(|line| line.trim().is_empty() || line.starts_with([' ', '\t']))
+        .copied()
+        .collect();
+    let indent_of = |line: &str| line.len() - line.trim_start().len();
+    let indent = body.iter().find(|line| !line.trim().is_empty()).map_or(0, |line| indent_of(line));
+    let lines: Vec<&str> = body.iter().map(|line| &line[indent_of(line).min(indent)..]).collect();
+    lines.join("\n").trim_end().to_owned()
+}
+
 /// Compares the file's digest with the manifest's.
 pub fn verify_hash(file: &Path, expected: &Hash) -> Result<(), InstallError> {
     let (actual, wanted) = match expected {
@@ -837,24 +1024,132 @@ pub fn installer_command(
     }
 }
 
-static RUNNING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The installs that run, each with its pause and cancel requests.
+static RUNNING: Mutex<BTreeMap<String, Arc<Control>>> = Mutex::new(BTreeMap::new());
+
+fn running() -> MutexGuard<'static, BTreeMap<String, Arc<Control>>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Pause and cancel requests for one running install, read by the install
+/// at its checkpoints: each downloaded chunk, and just before its installer
+/// (or app copy) starts.
+#[derive(Default)]
+pub struct Control {
+    state: Mutex<ControlState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct ControlState {
+    paused: bool,
+    cancelled: bool,
+    /// The installer has started; pause and cancel are refused from here on.
+    installing: bool,
+}
+
+impl Control {
+    fn lock(&self) -> MutexGuard<'_, ControlState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn request(&self, slug: &str, change: impl FnOnce(&mut ControlState)) -> Result<(), InstallError> {
+        let mut state = self.lock();
+        if state.installing {
+            return Err(InstallError::Installing(slug.to_owned()));
+        }
+        change(&mut state);
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    /// Waits while paused, reporting `Paused` once; fails once cancelled.
+    /// Returns whether it waited.
+    fn checkpoint(&self, report: &mut dyn FnMut(Progress)) -> Result<bool, InstallError> {
+        let mut waited = false;
+        let mut state = self.lock();
+        loop {
+            if state.cancelled {
+                return Err(InstallError::Cancelled);
+            }
+            if !state.paused {
+                return Ok(waited);
+            }
+            if waited {
+                state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            } else {
+                // Reported without the lock, so pause/resume/cancel never wait on the UI.
+                waited = true;
+                drop(state);
+                report(Progress::Paused);
+                state = self.lock();
+            }
+        }
+    }
+
+    /// The last checkpoint: from here the installer runs and can no longer
+    /// be paused or cancelled.
+    fn start_installing(&self, report: &mut dyn FnMut(Progress)) -> Result<(), InstallError> {
+        self.checkpoint(report)?;
+        let mut state = self.lock();
+        if state.cancelled {
+            return Err(InstallError::Cancelled);
+        }
+        state.installing = true;
+        drop(state);
+        report(Progress::Installing);
+        Ok(())
+    }
+}
 
 /// Marks a product as installing until dropped.
-pub struct InFlight(String);
+pub struct InFlight(String, Arc<Control>);
+
+impl InFlight {
+    fn control(&self) -> &Control {
+        &self.1
+    }
+}
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        RUNNING.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+        running().remove(&self.0);
     }
 }
 
 /// Refuses a second install of a product while one runs.
 pub fn begin(slug: &str) -> Result<InFlight, InstallError> {
-    let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-    if !running.insert(slug.to_owned()) {
+    let mut running = running();
+    if running.contains_key(slug) {
         return Err(InstallError::Busy(slug.to_owned()));
     }
-    Ok(InFlight(slug.to_owned()))
+    let control = Arc::new(Control::default());
+    running.insert(slug.to_owned(), Arc::clone(&control));
+    Ok(InFlight(slug.to_owned(), control))
+}
+
+fn short_id(product_id: &str) -> String {
+    product_id.chars().take(40).collect()
+}
+
+fn control_of(product_id: &str) -> Result<Arc<Control>, InstallError> {
+    running().get(product_id).cloned().ok_or_else(|| InstallError::NotRunning(short_id(product_id)))
+}
+
+/// Cancels a running install at its next checkpoint; its download is deleted
+/// with its temp folder. Refused once the installer runs.
+pub fn cancel(product_id: &str) -> Result<(), InstallError> {
+    control_of(product_id)?.request(product_id, |state| state.cancelled = true)
+}
+
+/// Holds a running install at its next checkpoint until [`resume`] or
+/// [`cancel`]. Refused once the installer runs.
+pub fn pause(product_id: &str) -> Result<(), InstallError> {
+    control_of(product_id)?.request(product_id, |state| state.paused = true)
+}
+
+pub fn resume(product_id: &str) -> Result<(), InstallError> {
+    control_of(product_id)?.request(product_id, |state| state.paused = false)
 }
 
 /// Installs `product_id` from `products` and reports each step, ending with
@@ -867,20 +1162,24 @@ pub fn run_install(
     system: &dyn System,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
-    let result = products
-        .iter()
-        .find(|product| product.slug == product_id)
-        .ok_or_else(|| InstallError::UnknownProduct(product_id.chars().take(40).collect()))
-        .and_then(|product| {
-            let _running = begin(product.slug)?;
-            install(product, os, arch, system, report)
-        });
+    let result = find_product(products, product_id).and_then(|product| {
+        let running = begin(product.slug)?;
+        install(product, os, arch, system, running.control(), report)
+    });
     match &result {
         Ok(()) => report(Progress::Done),
         Err(InstallError::Busy(_)) => {}
+        Err(InstallError::Cancelled) => report(Progress::Cancelled),
         Err(error) => report(Progress::Error(error.to_string())),
     }
     result
+}
+
+fn find_product<'a>(products: &'a [Product], product_id: &str) -> Result<&'a Product, InstallError> {
+    products
+        .iter()
+        .find(|product| product.slug == product_id)
+        .ok_or_else(|| InstallError::UnknownProduct(short_id(product_id)))
 }
 
 /// What an install needs from the table, checked before any network use.
@@ -947,29 +1246,35 @@ fn package(target: &Target, file_name: &str, slug: &str) -> Result<Package, Inst
     }
 }
 
+/// Fetches a release manifest from the compiled table over HTTPS.
+fn fetch_manifest(system: &dyn System, manifest_url: &str) -> Result<(Url, String), InstallError> {
+    let url = Url::parse(manifest_url).map_err(|error| InstallError::BadUrl(format!("{manifest_url}: {error}")))?;
+    if url.scheme() != "https" {
+        return Err(InstallError::BadUrl(format!("{url}: only https is allowed")));
+    }
+    let text = system
+        .fetch_text(&url, MAX_MANIFEST_BYTES)
+        .map_err(|error| InstallError::Download(format!("{url}: {error}")))?;
+    Ok((url, text))
+}
+
 fn install(
     product: &Product,
     os: Os,
     arch: Arch,
     system: &dyn System,
+    control: &Control,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
     let (manifest_url, format, target) = plan(product, os)?;
-    let manifest_url =
-        Url::parse(manifest_url).map_err(|error| InstallError::BadUrl(format!("{manifest_url}: {error}")))?;
-    if manifest_url.scheme() != "https" {
-        return Err(InstallError::BadUrl(format!("{manifest_url}: only https is allowed")));
-    }
-    let text = system
-        .fetch_text(&manifest_url, MAX_MANIFEST_BYTES)
-        .map_err(|error| InstallError::Download(format!("{manifest_url}: {error}")))?;
+    let (manifest_url, text) = fetch_manifest(system, manifest_url)?;
     let asset = parse_manifest(&text, format, os, arch, &manifest_url)?;
     let package = package(&target, &asset.file_name, product.slug)?;
     let work = tempfile::Builder::new()
         .prefix("novalauncher-")
         .tempdir_in(system.temp_root())
         .map_err(|error| InstallError::Install(format!("could not create a temp folder: {error}")))?;
-    let result = download_and_install(&asset, package, work.path(), system, report);
+    let result = download_and_install(&asset, package, work.path(), system, control, report);
     let work_path = work.path().to_path_buf();
     if let Err(error) = work.close() {
         eprintln!("novalauncher: could not remove {}: {error}", work_path.display());
@@ -982,10 +1287,11 @@ fn download_and_install(
     package: Package,
     work: &Path,
     system: &dyn System,
+    control: &Control,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
     let file = work.join(&asset.file_name);
-    download(system, &asset.url, &file, report)?;
+    download(system, &asset.url, &file, control, report)?;
     report(Progress::Verifying);
     verify_hash(&file, &asset.hash).inspect_err(|_| discard(&file))?;
     match package {
@@ -995,7 +1301,7 @@ fn download_and_install(
                 InstallError::Signature(error)
             })?;
             let (program, args) = installer_command(exe_installer, &file, &system.system32())?;
-            report(Progress::Installing);
+            control.start_installing(report)?;
             system.run(&program, &args).map_err(|error| InstallError::Install(format!("{}: {error}", asset.file_name)))
         }
         Package::WindowsZip { portable, publishers } => {
@@ -1005,31 +1311,92 @@ fn download_and_install(
                 return Err(InstallError::Install(format!("{} has no {} at its top", asset.file_name, portable.exe)));
             }
             system.verify_authenticode(&exe, publishers).map_err(InstallError::Signature)?;
-            report(Progress::Installing);
+            control.start_installing(report)?;
             let programs = system.programs_dir().map_err(InstallError::Install)?;
             install_folder(&dir, &programs, OsStr::new(portable.folder))
         }
-        Package::Dmg { team_id, bundle_id } => install_from_dmg(system, &file, work, team_id, bundle_id, report),
+        Package::Dmg { team_id, bundle_id } => {
+            install_from_dmg(system, &file, work, team_id, bundle_id, control, report)
+        }
         Package::MacZip { team_id, bundle_id } => {
             let dir = extract_zip(system, &file, work)?;
-            install_app_from(system, &dir, team_id, bundle_id, report)
+            install_app_from(system, &dir, team_id, bundle_id, control, report)
         }
     }
 }
 
-/// Downloads with an event each time the whole percent changes.
-fn download(system: &dyn System, url: &Url, file: &Path, report: &mut dyn FnMut(Progress)) -> Result<(), InstallError> {
-    let mut last: Option<Option<u8>> = None;
-    let mut on_progress = |done: u64, total: Option<u64>| {
-        let percent = total.filter(|&total| total > 0).map(|total| (done.min(total) * 100 / total) as u8);
-        if last != Some(percent) {
-            last = Some(percent);
-            report(Progress::Downloading { percent });
+/// The download speed is measured over at least this long.
+const SPEED_WINDOW: Duration = Duration::from_secs(1);
+/// A downloading event is sent at least this often, even when the whole
+/// percent has not changed (or is not known).
+const EVENT_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Bytes per second over windows of at least [`SPEED_WINDOW`].
+struct SpeedMeter {
+    since: Instant,
+    since_bytes: u64,
+    speed: Option<u64>,
+}
+
+impl SpeedMeter {
+    fn new(now: Instant, done: u64) -> SpeedMeter {
+        SpeedMeter { since: now, since_bytes: done, speed: None }
+    }
+
+    /// The speed of the last full window; `None` before the first one.
+    fn sample(&mut self, now: Instant, done: u64) -> Option<u64> {
+        let elapsed = now.saturating_duration_since(self.since);
+        if elapsed >= SPEED_WINDOW {
+            let bytes = u128::from(done.saturating_sub(self.since_bytes));
+            self.speed = u64::try_from(bytes * 1000 / elapsed.as_millis()).ok();
+            self.since = now;
+            self.since_bytes = done;
         }
+        self.speed
+    }
+}
+
+/// Downloads with an event each time the whole percent changes, and at least
+/// every [`EVENT_INTERVAL`]. Each chunk is a pause and cancel checkpoint.
+fn download(
+    system: &dyn System,
+    url: &Url,
+    file: &Path,
+    control: &Control,
+    report: &mut dyn FnMut(Progress),
+) -> Result<(), InstallError> {
+    let mut meter = SpeedMeter::new(system.now(), 0);
+    let mut last: Option<(Option<u8>, Instant)> = None;
+    let mut stopped = None;
+    let mut on_progress = |done: u64, total: Option<u64>| {
+        match control.checkpoint(report) {
+            Err(error) => {
+                stopped = Some(error);
+                return ControlFlow::Break(());
+            }
+            // Time spent paused is not download time, and the UI is told
+            // the download goes on.
+            Ok(true) => {
+                meter = SpeedMeter::new(system.now(), done);
+                last = None;
+            }
+            Ok(false) => {}
+        }
+        let now = system.now();
+        let bytes_per_second = meter.sample(now, done);
+        let percent = total.filter(|&total| total > 0).map(|total| (done.min(total) * 100 / total) as u8);
+        let due = last.is_none_or(|(sent, at)| sent != percent || now.saturating_duration_since(at) >= EVENT_INTERVAL);
+        if due {
+            last = Some((percent, now));
+            report(Progress::Downloading { percent, downloaded: done, total, bytes_per_second });
+        }
+        ControlFlow::Continue(())
     };
-    system
-        .download(url, file, MAX_DOWNLOAD_BYTES, &mut on_progress)
-        .map_err(|error| InstallError::Download(format!("{url}: {error}")))
+    let result = system.download(url, file, MAX_DOWNLOAD_BYTES, &mut on_progress);
+    if let Some(error) = stopped {
+        return Err(error);
+    }
+    result.map_err(|error| InstallError::Download(format!("{url}: {error}")))
 }
 
 /// Deletes a download that failed a check. The temp folder goes too, later.
@@ -1100,6 +1467,7 @@ fn install_from_dmg(
     work: &Path,
     team_id: &str,
     bundle_id: &str,
+    control: &Control,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
     let folder_error = |error: std::io::Error| InstallError::Install(format!("could not prepare the mount folder: {error}"));
@@ -1123,7 +1491,7 @@ fn install_from_dmg(
     };
     let inside = fs::canonicalize(&mount).is_ok_and(|mount| mount.starts_with(&mount_root));
     let result = if inside {
-        install_app_from(system, &mount, team_id, bundle_id, report)
+        install_app_from(system, &mount, team_id, bundle_id, control, report)
     } else {
         Err(InstallError::Install(format!("the disk image was mounted outside its folder: {}", mount.display())))
     };
@@ -1140,11 +1508,12 @@ fn install_app_from(
     root: &Path,
     team_id: &str,
     bundle_id: &str,
+    control: &Control,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
     let app = single_app(root)?;
     let name = app.file_name().unwrap_or_default().to_owned();
-    report(Progress::Installing);
+    control.start_installing(report)?;
     let mut refused = Vec::new();
     for dir in system.mac_app_dirs() {
         match place_app(system, &app, &dir, &name, team_id, bundle_id) {
