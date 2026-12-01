@@ -85,6 +85,19 @@ test("install progress, success and error take their colours from both themes", 
   }
 });
 
+test("auto-update switch takes its colours from both themes", () => {
+  for (const selector of [".switch", ".switch input"]) {
+    const values = Object.values(rule(selector)).join(" ");
+    const used = [...values.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]);
+
+    assert.ok(used.length >= 1, `${selector} sets its colour from a theme variable`);
+    assert.doesNotMatch(values, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${selector} uses theme variables, not raw colours`);
+    for (const theme of ["dark", "light"]) {
+      for (const name of used) assert.ok(themeVars(theme).includes(name), `${theme} theme sets ${name}`);
+    }
+  }
+});
+
 test("card grid changes how many cards fit per row with the window width", () => {
   assert.match(rule(".card-grid")["grid-template-columns"], /^repeat\(auto-(fill|fit), minmax\(\d+(\.\d+)?rem, 1fr\)\)$/);
 });
