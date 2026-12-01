@@ -80,26 +80,26 @@ fn unique_slug() -> &'static str {
 fn windows_product(
     format: ManifestFormat,
     exe_installer: Option<ExeInstaller>,
-    publisher: Option<&'static str>,
+    publishers: Option<&'static [&'static str]>,
     portable: Option<Portable>,
 ) -> Product {
     let manifest_url = if format == ManifestFormat::Json { JSON_MANIFEST } else { WIN_MANIFEST };
     Product {
         slug: unique_slug(),
-        windows: Some(WindowsRelease { manifest_url, format, exe_installer, publisher, portable }),
+        windows: Some(WindowsRelease { manifest_url, format, exe_installer, publishers, portable }),
         mac: None,
     }
 }
 
 fn nsis_product() -> Product {
-    windows_product(ManifestFormat::Yaml, Some(ExeInstaller::Nsis), Some(PUBLISHER), None)
+    windows_product(ManifestFormat::Yaml, Some(ExeInstaller::Nsis), Some(&[PUBLISHER]), None)
 }
 
 fn portable_product() -> Product {
     windows_product(
         ManifestFormat::Json,
         None,
-        Some(PUBLISHER),
+        Some(&[PUBLISHER]),
         Some(Portable { folder: "NovaKey", exe: "NovaKey.exe" }),
     )
 }
@@ -246,9 +246,9 @@ impl System for Fake {
         Ok(())
     }
 
-    fn verify_authenticode(&self, file: &Path, publisher: &str) -> Result<(), String> {
+    fn verify_authenticode(&self, file: &Path, publishers: &[&str]) -> Result<(), String> {
         let name = file.file_name().unwrap().to_string_lossy();
-        self.log(format!("authenticode {name} {publisher}"));
+        self.log(format!("authenticode {name} {}", publishers.join(" | ")));
         self.authenticode.clone()
     }
 
@@ -594,7 +594,7 @@ fn a_product_without_its_publisher_or_team_id_fails_before_any_download() {
     for product in PRODUCTS {
         for os in [Os::Windows, Os::Mac] {
             let missing = match os {
-                Os::Windows => product.windows.is_some_and(|w| w.publisher.is_none()),
+                Os::Windows => product.windows.is_some_and(|w| w.publishers.is_none()),
                 Os::Mac => product.mac.is_some_and(|m| m.team_id.is_none()),
             };
             if !missing {
@@ -710,9 +710,9 @@ fn plans_a_windows_install_checking_the_azure_signer_for_nmtr_novaproxy_novaquir
     for slug in ["nmtr", "novaproxy", "novapdf", "novagitx"] {
         let product = table_entry(slug);
         match plan(product, Os::Windows) {
-            Ok((manifest_url, format, Target::Windows { publisher, .. })) => {
-                if publisher != AZURE_SIGNER {
-                    failures.push(format!("{slug}: publisher {publisher:?}"));
+            Ok((manifest_url, format, Target::Windows { publishers, .. })) => {
+                if publishers != [AZURE_SIGNER] {
+                    failures.push(format!("{slug}: publishers {publishers:?}"));
                 }
                 if manifest_url != product.windows.unwrap().manifest_url || format != ManifestFormat::Yaml {
                     failures.push(format!("{slug}: manifest {manifest_url} {format:?}"));
@@ -894,7 +894,7 @@ fn reports_an_installer_that_fails_and_still_cleans_up() {
 #[test]
 fn refuses_an_exe_with_unknown_installer_type_before_downloading() {
     let fake = nsis_fake();
-    let product = windows_product(ManifestFormat::Yaml, None, Some(PUBLISHER), None);
+    let product = windows_product(ManifestFormat::Yaml, None, Some(&[PUBLISHER]), None);
     let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
     assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
     assert!(!fake.called("download"));
@@ -981,7 +981,7 @@ fn does_not_install_a_zip_whose_exe_signature_fails() {
 #[test]
 fn refuses_a_zip_without_portable_install_data_before_downloading() {
     let fake = Fake::new(novakey_json(&sha256_hex(PAYLOAD)));
-    let product = windows_product(ManifestFormat::Json, None, Some(PUBLISHER), None);
+    let product = windows_product(ManifestFormat::Json, None, Some(&[PUBLISHER]), None);
     let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
     assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
     assert!(!fake.called("download"));
@@ -1130,6 +1130,6 @@ fn refuses_a_windows_product_without_publisher_before_any_download() {
 #[test]
 fn real_authenticode_check_refuses_an_unsigned_file() {
     let (_dir, path) = file_with(b"not a signed program");
-    let result = RealSystem.verify_authenticode(&path, PUBLISHER);
+    let result = RealSystem.verify_authenticode(&path, &[PUBLISHER]);
     assert!(result.is_err(), "{result:?}");
 }

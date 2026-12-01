@@ -43,6 +43,22 @@ pub fn check_signing_identity(output: &str, team_id: &str, bundle_id: &str) -> R
     }
 }
 
+/// Checks the signer read from a trusted Authenticode signature against the
+/// pinned names: it must equal one of them exactly, case included (no
+/// substring, prefix or case-folded match). `None` is a signer that could
+/// not be read.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn check_signer(signer: Option<&str>, publishers: &[&str]) -> Result<(), String> {
+    match signer {
+        Some(name) if publishers.contains(&name) => Ok(()),
+        Some(name) => {
+            let expected: Vec<String> = publishers.iter().map(|publisher| format!("{publisher:?}")).collect();
+            Err(format!("signed by {name:?}, expected {}", expected.join(" or ")))
+        }
+        None => Err("could not read the signer".into()),
+    }
+}
+
 /// The first `mount-point` in `hdiutil attach -plist` output.
 pub fn parse_mount_point(plist: &str) -> Option<PathBuf> {
     const KEY: &str = "<key>mount-point</key>";
@@ -159,12 +175,12 @@ impl System for RealSystem {
         Ok(())
     }
 
-    fn verify_authenticode(&self, file: &Path, publisher: &str) -> Result<(), String> {
+    fn verify_authenticode(&self, file: &Path, publishers: &[&str]) -> Result<(), String> {
         #[cfg(windows)]
-        return authenticode::verify(file, publisher);
+        return authenticode::verify(file, publishers);
         #[cfg(not(windows))]
         {
-            let _ = (file, publisher);
+            let _ = (file, publishers);
             Err("Authenticode is only checked on Windows".into())
         }
     }
@@ -252,7 +268,7 @@ mod authenticode {
         WTD_REVOKE_WHOLECHAIN, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
     };
 
-    pub fn verify(file: &Path, publisher: &str) -> Result<(), String> {
+    pub fn verify(file: &Path, publishers: &[&str]) -> Result<(), String> {
         let path: Vec<u16> = file.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: plain C structs of integers and pointers; all-zero is their
         // documented empty state, and the needed fields are set below.
@@ -280,11 +296,7 @@ mod authenticode {
         if status != 0 {
             return Err(format!("no trusted signature (WinVerifyTrust 0x{:08X})", status as u32));
         }
-        match signer {
-            Some(name) if name == publisher => Ok(()),
-            Some(name) => Err(format!("signed by {name:?}, expected {publisher:?}")),
-            None => Err("could not read the signer".into()),
-        }
+        super::check_signer(signer.as_deref(), publishers)
     }
 
     /// Simple display name of the leaf certificate of the first signer.

@@ -250,8 +250,9 @@ pub struct WindowsRelease {
     pub format: ManifestFormat,
     /// Installer type behind a `.exe`; `None` when not known.
     pub exe_installer: Option<ExeInstaller>,
-    /// Expected Authenticode signer (the certificate's simple display name).
-    pub publisher: Option<&'static str>,
+    /// Accepted Authenticode signers (the certificate's simple display
+    /// name); the signer must equal one of them exactly.
+    pub publishers: Option<&'static [&'static str]>,
     pub portable: Option<Portable>,
 }
 
@@ -275,10 +276,10 @@ const fn win(
     manifest_url: &'static str,
     format: ManifestFormat,
     exe_installer: Option<ExeInstaller>,
-    publisher: Option<&'static str>,
+    publishers: Option<&'static [&'static str]>,
     portable: Option<Portable>,
 ) -> Option<WindowsRelease> {
-    Some(WindowsRelease { manifest_url, format, exe_installer, publisher, portable })
+    Some(WindowsRelease { manifest_url, format, exe_installer, publishers, portable })
 }
 
 const fn mac(
@@ -292,7 +293,7 @@ const fn mac(
 
 /// Common name of the Azure Trusted Signing certificate that signs the
 /// Electron and Tauri apps on Windows (see [`PRODUCTS`]).
-const AZURE_SIGNER: &str = "CreativeForce inc";
+const AZURE_SIGNER: &[&str] = &["CreativeForce inc"];
 /// Apple Developer Team ID the macOS apps are signed and notarized with:
 /// the `APPLE_TEAM_ID` CI secret, supplied by the owner (NOV-082).
 const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
@@ -423,7 +424,7 @@ pub const PRODUCTS: &[Product] = &[
             "https://pub-7caaa511a0944e589f8c9a3382975fbd.r2.dev/latest/latest.json",
             ManifestFormat::Json,
             None,
-            Some("Creativeforce.io, Inc."),
+            Some(&["Creativeforce.io, Inc."]),
             Some(Portable { folder: "NovaKey", exe: "NovaKey.exe" }),
         ),
         // An input method: it belongs in ~/Library/Input Methods, not
@@ -523,8 +524,8 @@ pub trait System {
     /// Entry names of a zip, as stored.
     fn list_zip(&self, zip: &Path) -> Result<Vec<String>, String>;
     fn extract_zip(&self, zip: &Path, dest: &Path) -> Result<(), String>;
-    /// Windows: trusted Authenticode signature whose signer is `publisher`.
-    fn verify_authenticode(&self, file: &Path, publisher: &str) -> Result<(), String>;
+    /// Windows: trusted Authenticode signature whose signer is one of `publishers`.
+    fn verify_authenticode(&self, file: &Path, publishers: &[&str]) -> Result<(), String>;
     /// Windows: the System32 folder (msiexec.exe).
     fn system32(&self) -> PathBuf;
     /// Runs a program without a shell and waits; fails on a non-zero exit.
@@ -879,7 +880,7 @@ pub fn run_install(
 
 /// What an install needs from the table, checked before any network use.
 enum Target {
-    Windows { release: WindowsRelease, publisher: &'static str },
+    Windows { release: WindowsRelease, publishers: &'static [&'static str] },
     Mac { team_id: &'static str, bundle_id: &'static str },
 }
 
@@ -888,13 +889,13 @@ fn plan(product: &Product, os: Os) -> Result<(&'static str, ManifestFormat, Targ
     let (manifest_url, format, target) = match os {
         Os::Windows => {
             let release = product.windows.ok_or_else(no_release)?;
-            let publisher = release.publisher.ok_or_else(|| {
+            let publishers = release.publishers.ok_or_else(|| {
                 InstallError::MissingData(format!(
                     "Authenticode publisher for {}: no source lists the expected signer",
                     product.slug
                 ))
             })?;
-            (release.manifest_url, release.format, Target::Windows { release, publisher })
+            (release.manifest_url, release.format, Target::Windows { release, publishers })
         }
         Os::Mac => {
             let release = product.mac.ok_or_else(no_release)?;
@@ -912,8 +913,8 @@ fn plan(product: &Product, os: Os) -> Result<(&'static str, ManifestFormat, Targ
 
 /// How the downloaded file is installed, decided before downloading it.
 enum Package {
-    WindowsInstaller { exe_installer: Option<ExeInstaller>, publisher: &'static str },
-    WindowsZip { portable: Portable, publisher: &'static str },
+    WindowsInstaller { exe_installer: Option<ExeInstaller>, publishers: &'static [&'static str] },
+    WindowsZip { portable: Portable, publishers: &'static [&'static str] },
     Dmg { team_id: &'static str, bundle_id: &'static str },
     MacZip { team_id: &'static str, bundle_id: &'static str },
 }
@@ -921,17 +922,17 @@ enum Package {
 fn package(target: &Target, file_name: &str, slug: &str) -> Result<Package, InstallError> {
     let name = file_name.to_ascii_lowercase();
     match *target {
-        Target::Windows { release, publisher } if name.ends_with(".zip") => {
+        Target::Windows { release, publishers } if name.ends_with(".zip") => {
             let portable = release.portable.ok_or_else(|| {
                 InstallError::MissingData(format!("install folder and program of the {slug} zip"))
             })?;
-            Ok(Package::WindowsZip { portable, publisher })
+            Ok(Package::WindowsZip { portable, publishers })
         }
-        Target::Windows { release, publisher } => {
+        Target::Windows { release, publishers } => {
             if name.ends_with(".exe") && release.exe_installer.is_none() {
                 return Err(InstallError::MissingData(SILENT_SWITCH_GAP.into()));
             }
-            Ok(Package::WindowsInstaller { exe_installer: release.exe_installer, publisher })
+            Ok(Package::WindowsInstaller { exe_installer: release.exe_installer, publishers })
         }
         Target::Mac { team_id, bundle_id } if name.ends_with(".dmg") => Ok(Package::Dmg { team_id, bundle_id }),
         Target::Mac { team_id, bundle_id } if name.ends_with(".zip") => Ok(Package::MacZip { team_id, bundle_id }),
@@ -983,8 +984,8 @@ fn download_and_install(
     report(Progress::Verifying);
     verify_hash(&file, &asset.hash).inspect_err(|_| discard(&file))?;
     match package {
-        Package::WindowsInstaller { exe_installer, publisher } => {
-            system.verify_authenticode(&file, publisher).map_err(|error| {
+        Package::WindowsInstaller { exe_installer, publishers } => {
+            system.verify_authenticode(&file, publishers).map_err(|error| {
                 discard(&file);
                 InstallError::Signature(error)
             })?;
@@ -992,13 +993,13 @@ fn download_and_install(
             report(Progress::Installing);
             system.run(&program, &args).map_err(|error| InstallError::Install(format!("{}: {error}", asset.file_name)))
         }
-        Package::WindowsZip { portable, publisher } => {
+        Package::WindowsZip { portable, publishers } => {
             let dir = extract_zip(system, &file, work)?;
             let exe = dir.join(portable.exe);
             if !exe.is_file() {
                 return Err(InstallError::Install(format!("{} has no {} at its top", asset.file_name, portable.exe)));
             }
-            system.verify_authenticode(&exe, publisher).map_err(InstallError::Signature)?;
+            system.verify_authenticode(&exe, publishers).map_err(InstallError::Signature)?;
             report(Progress::Installing);
             let programs = system.programs_dir().map_err(InstallError::Install)?;
             install_folder(&dir, &programs, OsStr::new(portable.folder))
