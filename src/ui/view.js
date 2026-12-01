@@ -124,7 +124,8 @@ const busyButton = (verb) => `<button class="btn btn-ghost" type="button" disabl
 // "14.2 MB / 21.0 MB", or "14.2 MB" when the size is unknown (NOV-103 bytes).
 function bytesText(install) {
   if (!Number.isFinite(install.downloadedBytes)) return "";
-  const done = sizeText(install.downloadedBytes);
+  // Bytes done round down to 0 KB at the start; sizeText's 1 KB minimum is for file sizes.
+  const done = install.downloadedBytes < 500 ? "0 KB" : sizeText(install.downloadedBytes);
   return Number.isFinite(install.totalBytes) ? `${done} / ${sizeText(install.totalBytes)}` : done;
 }
 
