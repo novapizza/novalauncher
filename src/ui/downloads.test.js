@@ -383,11 +383,29 @@ test("active downloads: the section head shows the bandwidth of every running do
   assert.match(html, /<span class="count">Bandwidth: 4\.8 MB\/s<\/span>/);
 });
 
-test("active downloads: the section head counts the running installs while no speed is known", () => {
+// NOV-108: the bandwidth comes only from the engine's own speeds (no speed
+// test), so with no speed known the head shows an empty figure, not a count.
+test("active downloads: the section head shows Bandwidth: -- while no speed is known", () => {
   const html = section(page({ installs: { lumia: { ...DOWNLOADING, bytesPerSecond: null } } }), "active");
 
-  assert.match(html, /<span class="count">1 running<\/span>/);
-  assert.doesNotMatch(html, /Bandwidth/);
+  assert.match(html, /<span class="count">Bandwidth: --<\/span>/);
+  assert.doesNotMatch(html, /running/);
+});
+
+test("active downloads: a paused download adds nothing to the bandwidth", () => {
+  const paused = { ...DOWNLOADING, state: "paused", bytesPerSecond: null };
+  const pausedOnly = section(page({ installs: { lumia: paused } }), "active");
+  const withOther = section(page({ installs: { lumia: paused, novapad: { ...DOWNLOADING, bytesPerSecond: 1_400_000 } } }), "active");
+
+  assert.match(pausedOnly, /<span class="count">Bandwidth: --<\/span>/);
+  assert.match(withOther, /<span class="count">Bandwidth: 1\.4 MB\/s<\/span>/);
+});
+
+test("active downloads: the section head shows Bandwidth: -- when nothing is downloading", () => {
+  const html = section(page({}), "active");
+
+  assert.match(html, /<span class="count">Bandwidth: --<\/span>/);
+  assert.match(html, /Nothing is downloading\./);
 });
 
 test("active downloads: shows the platform the download is for", () => {
