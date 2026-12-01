@@ -7,6 +7,7 @@ import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
+import { readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -55,6 +56,7 @@ function render() {
     checkedAt,
     checkFailed,
     themeChoice: readThemeChoice(storage),
+    autoUpdate: readAutoUpdate(storage),
   });
   const updates = findUpdates(catalog.products, versions, installed).length;
   updateCount.textContent = String(updates);
@@ -128,7 +130,26 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// Background updates (Settings > Auto-update) start only once the lookup of
+// installed apps has succeeded, so they never run on a stale cached list.
+let detected = false;
+function autoUpdate() {
+  if (!detected) return;
+  startAutoUpdates({
+    enabled: readAutoUpdate(storage),
+    products: catalog.products,
+    versions,
+    installed,
+    installs: installer.states(),
+    install: installer.install,
+  });
+}
+
 main.addEventListener("change", (event) => {
+  if (event.target.name === "auto-update") {
+    saveAutoUpdate(storage, event.target.checked);
+    return autoUpdate();
+  }
   if (event.target.name !== "theme") return;
   applyThemeChoice(event.target.value, {
     storage,
@@ -203,6 +224,8 @@ requestAnimationFrame(() =>
         checkFailed = results.includes(false);
         checkedAt = new Date();
         render();
+        detected = results[0];
+        autoUpdate();
       });
     });
     window.addEventListener("focus", detectSoon);
