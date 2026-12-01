@@ -107,6 +107,17 @@ export function createVersionRefresher(read, { now = Date.now, maxAge = VERSION_
   };
 }
 
+// What main.js runs when the window gets focus or becomes visible again. The
+// window only hides when closed and the launcher stays in the tray, so this
+// looks up installed apps and re-reads the latest versions once they are
+// stale (NOV-106). A re-read that fails is only logged.
+export function createWindowShownHandler({ detect, versionRefresher, log = console }) {
+  return () => {
+    detect();
+    versionRefresher.refreshIfStale().catch((error) => log.error("novalauncher: version refresh failed", error));
+  };
+}
+
 export function loadVersionCache(storage) {
   let stored;
   try {
