@@ -337,6 +337,14 @@ test("active downloads: shows the percent with MB done and total, and the time l
   assert.match(row, /<span class="dl-eta">~2s remaining<\/span>/);
 });
 
+test("active downloads: a download with nothing done yet shows 0 KB, not 1 KB", () => {
+  const row = (downloadedBytes) =>
+    activeRow(section(page({ installs: { lumia: { ...DOWNLOADING, percent: 0, downloadedBytes } } }), "active"), "lumia");
+
+  assert.match(row(0), /class="install-status"[^>]*>Downloading 0% · 0 KB \/ 21\.0 MB</);
+  assert.match(row(400), /class="install-status"[^>]*>Downloading 0% · 0 KB \/ 21\.0 MB</);
+});
+
 test("active downloads: a stalled download shows a bandwidth of 0 B/s and no time left", () => {
   const html = section(page({ installs: { lumia: { ...DOWNLOADING, bytesPerSecond: 0 } } }), "active");
 
