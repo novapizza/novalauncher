@@ -255,6 +255,18 @@ test("latest versions: a failed read reaches the caller and is retried 15 minute
   assert.deepEqual(reads, [0, 15 * MINUTE]);
 });
 
+test("release data: a later read keeps what it could not read and replaces what it read", () => {
+  const earlier = { novapad: { size: 100, releaseDate: "2026-01-01T00:00:00.000Z" }, lumia: { size: 200 } };
+  // novapad's manifest failed; lumia's was read again, now without release data; nmtr's was read.
+  const later = { versions: { lumia: "3.0.2", nmtr: "1.0.6" }, releases: { nmtr: { size: 300 } } };
+
+  assert.deepEqual(refresh.mergeReleases(earlier, later), {
+    novapad: { size: 100, releaseDate: "2026-01-01T00:00:00.000Z" },
+    nmtr: { size: 300 },
+  });
+  assert.deepEqual(earlier.lumia, { size: 200 }, "the earlier map is not changed");
+});
+
 // NOV-106: the launcher stays in the tray when its window is closed. Latest
 // versions read only at start went stale, so every installed app compared
 // equal to them and showed Launch even after a newer release.
