@@ -19,6 +19,7 @@
   --card: #201f25;
   --card-hover: #2b292f;
   --chip: #1c1b21;
+  --versions-bg: #1c1b21;
   --border: transparent;
   --text: #e6e1e9;
   --muted: #cac4d1;
@@ -54,6 +55,8 @@
   --card: #ffffff;
   --card-hover: #f4f3f7;
   --chip: #f4f3f7;
+  /* Pending card version box and size: --chip equals --card-hover here, so they would vanish on hover. */
+  --versions-bg: #e9e7f0;
   --border: #eae8f0;
   --text: #111827;
   --muted: #4b5563;
@@ -827,12 +830,47 @@ main > * + * {
   gap: 0.5rem;
   padding: 0.5rem 1rem;
   border-radius: var(--radius-sm);
-  background: var(--chip);
+  background: var(--versions-bg);
   color: var(--muted);
 }
 
 .dl-versions .dl-new {
   color: var(--warn);
+}
+
+.dl-versions .dl-ago {
+  margin-left: auto;
+}
+
+.dl-auto {
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--chip);
+  cursor: pointer;
+}
+
+.dl-size {
+  flex: none;
+  margin-left: auto;
+  padding: 0.25rem 0.5rem;
+  border-radius: 999px;
+  background: var(--versions-bg);
+  color: var(--accent);
+  font: 500 11px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.dl-ago {
+  color: var(--muted);
+  font: 500 11px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.dl-row-version {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.125rem;
 }
 
 .empty-state .btn {

@@ -1,7 +1,7 @@
 // Latest versions are network-only in novasuite (NOV-002 gap G5). They are
 // fetched after first paint, never before, and cached so the next launch shows
 // them in its first frame (stale-while-revalidate, NOV-004 rec. 1).
-import { isSafeVersion, parseLatestVersion } from "./version.js";
+import { isSafeVersion, parseLatestVersion, parseReleaseInfo } from "./version.js";
 
 const CACHE_KEY = "novalauncher.versions.v1";
 const SAFE_SLUG = /^[a-z0-9-]{1,40}$/;
@@ -45,25 +45,36 @@ export async function readCappedText(response, maxBytes) {
   return new TextDecoder().decode(bytes);
 }
 
-export async function refreshVersions(products, { platform, fetchText }) {
+export async function refreshVersions(products, options) {
+  const { versions, failed } = await refreshManifests(products, options);
+  return { versions, failed };
+}
+
+// Like refreshVersions, and also each manifest's download size and release
+// date (parseReleaseInfo) for the apps whose version was read.
+export async function refreshManifests(products, { platform, fetchText }) {
   const due = products.filter((p) => p.version.status === "unchecked" && p.version.manifests[platform]);
   const results = await Promise.all(
     due.map(async (p) => {
       const manifest = p.version.manifests[platform];
       try {
-        return parseLatestVersion(await fetchText(manifest.url), manifest.format);
+        const text = await fetchText(manifest.url);
+        return { version: parseLatestVersion(text, manifest.format), release: parseReleaseInfo(text, manifest.format) };
       } catch {
-        return null; // Offline or blocked: reported as failed, the cached version stays.
+        return {}; // Offline or blocked: reported as failed, the cached version stays.
       }
     }),
   );
   const versions = {};
+  const releases = {};
   const failed = [];
   due.forEach((p, i) => {
-    if (results[i]) versions[p.slug] = results[i];
-    else failed.push(p.slug);
+    const { version, release } = results[i];
+    if (!version) return failed.push(p.slug);
+    versions[p.slug] = version;
+    if (Object.keys(release).length) releases[p.slug] = release;
   });
-  return { versions, failed };
+  return { versions, releases, failed };
 }
 
 export function loadVersionCache(storage) {
