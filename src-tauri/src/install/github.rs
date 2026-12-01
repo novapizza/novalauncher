@@ -77,7 +77,8 @@ pub fn github_changelog(notes: &ReleaseNotes, system: &dyn System) -> Option<Str
 /// The GitHub organisation the Nova apps are released from.
 const GITHUB_ORG: &str = "novapizza";
 /// Releases read per repo for the News & Changelog page (NOV-116): enough for
-/// its "shipped in 30 days" count; the page shows the latest few.
+/// its "shipped in 30 days" count; the page shows them all on the app's card
+/// (NOV-139).
 const RELEASES_PER_REPO: u32 = 10;
 
 /// The releases of `novapizza/<repo>`, as GitHub lists them (newest first),

@@ -681,15 +681,22 @@ function newsCardHead(p, chips, line) {
 }
 
 // One GitHub release. Its text is untrusted markdown, made safe by releaseBodyHtml.
-function newsReleaseCard({ product: p, release }, now) {
-  const date = release.publishedAt ? ` · ${agoText("Released", new Date(release.publishedAt), now)}` : "";
+function newsVersion(release, now) {
+  const date = release.publishedAt ? agoText("Released", new Date(release.publishedAt), now) : "";
   const body = release.body?.trim()
     ? `<div class="dl-changelog-body">${releaseBodyHtml(release.body)}</div>`
     : `<p class="muted">This release has no release notes.</p>`;
-  const chips = `<span class="news-tag mono">${esc(release.tag)}</span><span class="chip">Releases</span>`;
   return (
-    `<article class="news-release" data-slug="${esc(p.slug)}" data-tag="${esc(release.tag)}">` +
-    `${newsCardHead(p, chips, esc(p.blurb) + date)}${body}</article>`
+    `<section class="news-version" data-tag="${esc(release.tag)}">` +
+    `<div class="news-title"><span class="news-tag mono">${esc(release.tag)}</span>${date}</div>${body}</section>`
+  );
+}
+
+// One card per app (NOV-139) holding all its releases read, newest first.
+function newsReleaseCard({ product: p, releases }, now) {
+  return (
+    `<article class="news-release" data-slug="${esc(p.slug)}">` +
+    `${newsCardHead(p, `<span class="chip">Releases</span>`, esc(p.blurb))}${releases.map((r) => newsVersion(r, now)).join("")}</article>`
   );
 }
 
