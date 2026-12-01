@@ -2,7 +2,7 @@
 // through the existing install engine.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
+import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 import { createInstaller } from "./install.js";
 import { renderView } from "./view.js";
 
@@ -173,4 +173,51 @@ test("the Downloads & Updates page says when auto-update is on", () => {
 
   assert.match(renderView("downloads", { ...opts, autoUpdate: true }), /Auto-update is on/);
   assert.doesNotMatch(renderView("downloads", opts), /Auto-update is on/);
+});
+
+function counting() {
+  const runs = { count: 0 };
+  return { runs, trigger: createAutoUpdateTrigger(() => runs.count++) };
+}
+
+test("trigger: nothing starts before the startup check has ended, even after a detection", () => {
+  const { runs, trigger } = counting();
+
+  trigger.detectionEnded(true);
+  trigger.settingChanged();
+
+  assert.equal(runs.count, 0);
+});
+
+test("trigger: starts when the startup check ends after a successful detection", () => {
+  const { runs, trigger } = counting();
+
+  trigger.detectionEnded(true);
+  trigger.checkEnded();
+
+  assert.equal(runs.count, 1);
+});
+
+test("trigger: a failed first detection waits, and a later successful one starts updates", () => {
+  const { runs, trigger } = counting();
+
+  trigger.detectionEnded(false);
+  trigger.checkEnded();
+  trigger.settingChanged();
+  assert.equal(runs.count, 0);
+
+  trigger.detectionEnded(true);
+  assert.equal(runs.count, 1);
+});
+
+test("trigger: every later successful detection, and turning the switch on, starts updates again", () => {
+  const { runs, trigger } = counting();
+  trigger.detectionEnded(true);
+  trigger.checkEnded();
+
+  trigger.detectionEnded(true);
+  trigger.detectionEnded(false);
+  trigger.settingChanged();
+
+  assert.equal(runs.count, 3);
 });
