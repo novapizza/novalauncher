@@ -1066,6 +1066,13 @@ impl Control {
     /// Waits while paused, reporting `Paused` once; fails once cancelled.
     /// Returns whether it waited.
     fn checkpoint(&self, report: &mut dyn FnMut(Progress)) -> Result<bool, InstallError> {
+        self.wait_while_paused(report, false)
+    }
+
+    /// The checkpoint; with `then_install`, marks the installer as started
+    /// under the same lock that saw neither pause nor cancel, so no request
+    /// can be accepted in between and then ignored.
+    fn wait_while_paused(&self, report: &mut dyn FnMut(Progress), then_install: bool) -> Result<bool, InstallError> {
         let mut waited = false;
         let mut state = self.lock();
         loop {
@@ -1073,6 +1080,7 @@ impl Control {
                 return Err(InstallError::Cancelled);
             }
             if !state.paused {
+                state.installing |= then_install;
                 return Ok(waited);
             }
             if waited {
@@ -1090,13 +1098,7 @@ impl Control {
     /// The last checkpoint: from here the installer runs and can no longer
     /// be paused or cancelled.
     fn start_installing(&self, report: &mut dyn FnMut(Progress)) -> Result<(), InstallError> {
-        self.checkpoint(report)?;
-        let mut state = self.lock();
-        if state.cancelled {
-            return Err(InstallError::Cancelled);
-        }
-        state.installing = true;
-        drop(state);
+        self.wait_while_paused(report, true)?;
         report(Progress::Installing);
         Ok(())
     }
