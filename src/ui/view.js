@@ -4,6 +4,7 @@
 import { isNewerVersion } from "./version.js";
 import { releaseBodyHtml } from "./release-body.js";
 import { newsFeed, releasedRepos, shippedWithin } from "./news.js";
+import { icon } from "./icons.js";
 
 const PLATFORM_SHORT = { mac: "Mac", windows: "Win", linux: "Linux", web: "Web" };
 const PLATFORM_FILTERS = [
@@ -104,8 +105,9 @@ const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}�
 const INSTALL = { action: "install", style: "btn-secondary", doing: "Installing", done: "Installed", failed: "Install failed" };
 const UPDATE = { action: "update", style: "btn-update", doing: "Updating", done: "Updated", failed: "Update failed" };
 
-const installButton = (slug, label, verb = INSTALL) =>
-  `<button class="btn ${verb.style}" type="button" data-action="${verb.action}" data-slug="${esc(slug)}">${label}</button>`;
+// Install and Update download a release (the design's download icon); Retry passes "rotate".
+const installButton = (slug, label, verb = INSTALL, iconName = "download") =>
+  `<button class="btn ${verb.style}" type="button" data-action="${verb.action}" data-slug="${esc(slug)}">${icon(iconName)}${label}</button>`;
 
 // Install state from install.js: the status line and the button that goes with it.
 function installAction(p, install, verb = INSTALL) {
@@ -114,7 +116,7 @@ function installAction(p, install, verb = INSTALL) {
     const full = `${verb.failed}: ${install.message}`;
     return (
       `<span class="install-status error" role="alert" title="${esc(full)}">${verb.failed}: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>` +
-      installButton(p.slug, "Retry", verb)
+      installButton(p.slug, "Retry", verb, "rotate")
     );
   }
   if (isInProgress(install)) return progressBar(p, install, verb) + busyButton(verb);
@@ -192,7 +194,7 @@ function renderCard(p, versions, installed, installs, platform) {
   } else if (outdated) {
     action = installButton(p.slug, "Update", UPDATE);
   } else if (canLaunch(p, platform)) {
-    action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">Launch</button>`;
+    action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button>`;
   }
   let statusPill = `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
   if (app) statusPill = outdated ? updatePill(app, latest) : installedPill(app);
@@ -334,7 +336,7 @@ function releaseNote(p, { groups, versions, changelogs, releases, now }) {
   const date = own(releases, p.slug)?.releaseDate;
   const pageButton =
     changelog?.state === "error"
-      ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}">Open ${esc(p.name)} page</button>`
+      ? `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}">${icon("external")}Open ${esc(p.name)} page</button>`
       : "";
   return (
     `<article class="home-note" data-slug="${esc(p.slug)}"><div class="home-note-head"><strong>${esc(p.name)}${version ? ` v${esc(version)}` : ""}</strong>` +
@@ -351,7 +353,7 @@ function comingSoonCard(p, versions) {
     `<aside class="home-cirrus" data-slug="${esc(p.slug)}"><div class="home-cirrus-head">${renderIcon(p)}<strong>${esc(p.name)}</strong>` +
     `<span class="home-soon">Coming Soon</span></div><h3>${esc(p.blurb)}</h3><p class="muted">${esc(p.short)}</p>` +
     `<div class="home-cirrus-foot"><span class="home-status">${esc(statusText)}</span>` +
-    `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">Notify Me</button></div></aside>`
+    `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">${icon("bell")}Notify Me</button></div></aside>`
   );
 }
 
@@ -365,7 +367,7 @@ function quickLaunch(products, { installed, platform, checking }) {
   else if (!apps.length) {
     row =
       `<div class="empty-state">No installed Nova apps were found on this computer. ` +
-      `<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps</button></div>`;
+      `<button class="btn btn-secondary" type="button" data-nav="apps">${icon("grid")}Browse all apps</button></div>`;
   }
   return (
     `<section class="app-section" data-section="quick-launch"><div class="section-head"><div><span class="eyebrow">01 / Installed</span><h2>Quick Launch</h2></div></div>` +
@@ -378,7 +380,7 @@ function launchCard(p, app) {
   return (
     `<article class="home-launch" data-slug="${esc(p.slug)}"><div class="card-top">${renderIcon(p)}${version}</div>` +
     `<h3>${esc(p.name)}</h3><p class="muted">${esc(p.blurb)} ${esc(p.short)}</p>` +
-    `<button class="btn btn-secondary" type="button" data-action="launch" data-slug="${esc(p.slug)}">Launch</button></article>`
+    `<button class="btn btn-secondary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button></article>`
   );
 }
 
@@ -401,8 +403,8 @@ function renderHome({
     `<section class="home-grid"><div class="hero"><span class="chip mono">Open source · Cross-platform</span>` +
     `<h1>Small tools. <span class="accent">Rising stars.</span></h1>` +
     `<p class="lead">Nova Suite is a family of desktop apps for developers and everyday work. Each one does a single job well.</p>` +
-    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">Explore the apps</button>` +
-    `<button class="btn btn-secondary" type="button" data-action="open-github">Star on GitHub</button></div>` +
+    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">${icon("grid")}Explore the apps</button>` +
+    `<button class="btn btn-secondary" type="button" data-action="open-github">${icon("star")}Star on GitHub</button></div>` +
     `<div class="hero-stats"><div><strong>${products.length}</strong> <span>apps</span></div>` +
     `<div><strong>${ready}</strong> <span>ready to download</span></div>` +
     `<div><strong class="home-open">100%</strong> <span>open source</span></div></div></div>` +
@@ -490,12 +492,12 @@ function sparkline(speeds) {
 // Pause or Resume, and Cancel, while the engine accepts them: until the
 // download is over. From then on the installer must finish (NOV-103).
 function downloadControls(slug, install, verb) {
-  const button = (action, label) =>
-    `<button class="btn btn-secondary" type="button" data-action="${action}" data-slug="${esc(slug)}">${label}</button>`;
+  const button = (action, label, iconName) =>
+    `<button class="btn btn-secondary" type="button" data-action="${action}" data-slug="${esc(slug)}">${icon(iconName)}${label}</button>`;
   if (install.state !== "downloading" && install.state !== "paused") return busyButton(verb);
   return (
-    (install.state === "paused" ? button("resume", "Resume") : button("pause", "Pause")) +
-    `<button class="btn dl-cancel" type="button" data-action="cancel" data-slug="${esc(slug)}" aria-label="Cancel download">✕</button>`
+    (install.state === "paused" ? button("resume", "Resume", "play") : button("pause", "Pause", "pause")) +
+    `<button class="btn dl-cancel" type="button" data-action="cancel" data-slug="${esc(slug)}" aria-label="Cancel download">${icon("close")}</button>`
   );
 }
 
@@ -521,7 +523,7 @@ function bandwidth(installs) {
 
 // View Changelog and, while open, the release notes from changelog.js.
 function changelogButton(slug, changelog) {
-  return `<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="${esc(slug)}" aria-expanded="${Boolean(changelog?.open)}">View Changelog</button>`;
+  return `<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="${esc(slug)}" aria-expanded="${Boolean(changelog?.open)}">${icon("list")}View Changelog</button>`;
 }
 
 function changelogPanel(changelog) {
@@ -597,7 +599,7 @@ function renderDownloads({
   if (checking) checked = " Checking for updates…";
   else if (checkedAt) checked = ` ${checkFailed ? "Last check failed" : "Last checked"} <span class="mono">${clock(checkedAt)}</span>`;
   let updateAll = "";
-  if (startable.length) updateAll = `<button class="btn btn-primary" type="button" data-action="update-all">Update All</button>`;
+  if (startable.length) updateAll = `<button class="btn btn-primary" type="button" data-action="update-all">${icon("download-circle")}Update All</button>`;
   else if (updating) updateAll = `<button class="btn btn-ghost" type="button" disabled>Updating All…</button>`;
   const summary =
     `<section class="dl-summary"><div class="dl-summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v10m-4-4l4 4 4-4M5 19h14" /></svg></div>` +
@@ -653,7 +655,7 @@ function renderDownloads({
     (currentRows
       ? `<div class="row-grid">${currentRows}</div>`
       : `<div class="empty-state">No installed Nova apps were found on this computer. ` +
-        `<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps</button></div>`) +
+        `<button class="btn btn-secondary" type="button" data-nav="apps">${icon("grid")}Browse all apps</button></div>`) +
     `</section>`;
 
   return summary + active + pendingSection + currentSection + footer();
@@ -707,7 +709,7 @@ function newsFeature(p) {
   return (
     `<section class="news-feature" data-slug="${esc(p.slug)}"><div class="news-title"><span class="home-soon">Coming Soon</span><span class="chip">Roadmap</span></div>` +
     `<h2>${esc(p.name)}</h2><p class="news-lead">${esc(p.blurb)}</p><p class="muted">${esc(p.short)}</p>` +
-    `<div><button class="btn btn-primary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">Notify Me</button></div></section>`
+    `<div><button class="btn btn-primary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">${icon("bell")}Notify Me</button></div></section>`
   );
 }
 
