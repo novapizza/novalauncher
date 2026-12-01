@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as refresh from "./refresh.js";
 import { loadVersionCache, platformFromUserAgent, readCappedText, refreshVersions, saveVersionCache } from "./refresh.js";
 
 function released(slug, manifests) {
@@ -76,6 +77,33 @@ test("treats a manifest with no readable version as failed", async () => {
   });
 
   assert.deepEqual(result, { versions: {}, failed: ["nmtr"] });
+});
+
+test("reads each manifest's download size and release date along with its version, from the same fetch", async () => {
+  let calls = 0;
+  const result = await refresh.refreshManifests(
+    [
+      released("novapad", { windows: yamlManifest("https://r2.test/p.yml") }),
+      released("nmtr", { windows: yamlManifest("https://r2.test/n.yml") }),
+      released("lumia", { windows: yamlManifest("https://down.test/l.yml") }),
+    ],
+    {
+      platform: "windows",
+      fetchText: async (url) => {
+        calls++;
+        if (url.includes("down.test")) throw new Error("offline");
+        if (url.endsWith("p.yml")) return "version: 1.7.0\nfiles:\n  - url: P.exe\n    size: 15\nreleaseDate: '2026-11-26T10:00:00.000Z'\n";
+        return "version: 1.2.0\n";
+      },
+    },
+  );
+
+  assert.equal(calls, 3);
+  assert.deepEqual(result, {
+    versions: { novapad: "1.7.0", nmtr: "1.2.0" },
+    releases: { novapad: { size: 15, releaseDate: "2026-11-26T10:00:00.000Z" } },
+    failed: ["lumia"],
+  });
 });
 
 // A body that records how many chunks were pulled and whether it was cancelled.

@@ -212,6 +212,107 @@ test("no installed apps: says none was found and links to All Apps", () => {
   assert.match(section(html, "current"), /<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps<\/button>/);
 });
 
+// NOV-101: the design's parts the first version of the page left out.
+
+const NOW = new Date("2026-12-01T12:00:00Z");
+const minutesAgo = (n) => new Date(NOW.getTime() - n * 60_000);
+
+test("summary: has the auto-update switch, wired like the Settings one, on when the setting is on", () => {
+  const on = section(page({ autoUpdate: true }).replace("<section", '<section data-section="summary"'), "summary");
+  const off = section(page({ autoUpdate: false }).replace("<section", '<section data-section="summary"'), "summary");
+
+  assert.match(on, /<label class="switch dl-auto"><input type="checkbox" role="switch" name="auto-update" checked> Auto-update apps in background<\/label>/);
+  assert.match(off, /<label class="switch dl-auto"><input type="checkbox" role="switch" name="auto-update"> Auto-update apps in background<\/label>/);
+  assert.doesNotMatch(page({ autoUpdate: true }), /Auto-update is on/);
+});
+
+test("pending updates: an update that waits for the engine to start stays pending and says Queued", () => {
+  const html = page({ installs: { novapad: { state: "starting", percent: null, update: true } } });
+  const pending = section(html, "pending");
+
+  assert.deepEqual(slugsIn(pending), ["novapad", "novagitx"]);
+  assert.match(pending, /<button class="btn btn-ghost" type="button" disabled>Queued<\/button>/);
+  assert.doesNotMatch(pending, /data-slug="novapad">Update</);
+  assert.deepEqual(slugsIn(section(html, "active")), []);
+  assert.doesNotMatch(html, /active download/);
+  assert.match(pending, />1 ready</);
+});
+
+test("summary: Update All says Updating All… while updates run and none is left to start", () => {
+  const queued = { state: "starting", percent: null, update: true };
+  const running = { state: "downloading", percent: 1, update: true };
+  const html = page({ installs: { novapad: queued, novagitx: running } });
+
+  assert.match(html, /<button class="btn btn-ghost" type="button" disabled>Updating All…<\/button>/);
+  assert.doesNotMatch(html, /data-action="update-all"/);
+});
+
+test("summary: Update All stays while an update can still be started, and says nothing once none runs", () => {
+  const running = { state: "downloading", percent: 1, update: true };
+
+  assert.match(page({ installs: { novapad: running } }), /data-action="update-all">Update All</);
+  assert.doesNotMatch(page({ installs: { novapad: running } }), /Updating All/);
+  assert.doesNotMatch(page({ installed: { nmtr: INSTALLED.nmtr } }), /Updating All/);
+  assert.doesNotMatch(page({ installs: { lumia: { state: "downloading", percent: 1 } }, installed: { nmtr: INSTALLED.nmtr } }), /Updating All/);
+});
+
+test("installed and up to date: says when each app verified in the last check was checked", () => {
+  const html = section(page({ checkedAt: minutesAgo(2), verified: ["nmtr"], now: NOW }), "current");
+
+  assert.match(
+    html,
+    new RegExp(`<span class="dl-ago" data-ago="${minutesAgo(2).toISOString()}" data-ago-label="Checked">Checked 2m ago</span>`),
+  );
+  assert.match(html, />1 app verified</);
+});
+
+test("installed and up to date: says nothing about a check that did not verify the app or has not ended", () => {
+  for (const options of [
+    { checkedAt: minutesAgo(2), verified: [], now: NOW },
+    { checkedAt: null, verified: ["nmtr"], now: NOW },
+    { checking: true, checkedAt: minutesAgo(2), verified: ["nmtr"], now: NOW },
+  ]) {
+    const html = section(page(options), "current");
+    assert.doesNotMatch(html, /Checked|verified/);
+    assert.match(html, />1 app</);
+  }
+});
+
+test("pending updates: shows the download size and release date read from the manifest", () => {
+  const html = section(
+    page({ releases: { novapad: { size: 18_400_000, releaseDate: "2026-12-01T09:00:00.000Z" }, novagitx: { size: 228_000 } }, now: NOW }),
+    "pending",
+  );
+  const novapad = html.slice(html.indexOf('data-slug="novapad"'), html.indexOf("</article>", html.indexOf('data-slug="novapad"')));
+  const novagitx = html.slice(html.indexOf('data-slug="novagitx"'));
+
+  assert.match(novapad, /<span class="dl-size">18\.4 MB<\/span>/);
+  assert.match(
+    novapad,
+    /<span class="dl-ago" data-ago="2026-12-01T09:00:00.000Z" data-ago-label="Released">Released 3h ago<\/span>/,
+  );
+  assert.match(novagitx, /<span class="dl-size">228 KB<\/span>/);
+  assert.doesNotMatch(novagitx, /Released/);
+});
+
+test("pending updates: shows no size or release date when the manifest has none", () => {
+  const html = section(page({ now: NOW }), "pending");
+
+  assert.doesNotMatch(html, /dl-size|Released/);
+});
+
+test("timeAgo words how long ago a time was, like the design", () => {
+  const { timeAgo } = view;
+  const ago = (ms) => timeAgo(new Date(NOW.getTime() - ms), NOW);
+
+  assert.equal(ago(30_000), "just now");
+  assert.equal(ago(-60_000), "just now");
+  assert.equal(ago(2 * 60_000), "2m ago");
+  assert.equal(ago(3 * 3_600_000), "3h ago");
+  assert.equal(ago(30 * 3_600_000), "yesterday");
+  assert.equal(ago(5 * 86_400_000), "5d ago");
+});
+
 test("renders novasuite text as text, never as HTML", () => {
   const html = renderView("downloads", {
     snapshot: { groups: snapshot.groups, products: [entry({ name: "<img src=x>", short: "<script>x</script>" })] },
@@ -245,7 +346,7 @@ function themeVars(theme) {
 
 test("the page and the nav badge take their colours from both themes", () => {
   const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.(?:dl-|nav-badge)[^{}]*)\{([^}]*)\}/gm)];
-  for (const selector of [".dl-summary", ".dl-card", ".dl-row", ".dl-chip", ".dl-new", ".nav-badge"]) {
+  for (const selector of [".dl-summary", ".dl-card", ".dl-row", ".dl-chip", ".dl-new", ".nav-badge", ".dl-auto", ".dl-size", ".dl-ago"]) {
     assert.ok(rules.some((m) => m[2].includes(selector)), `rule for ${selector}`);
   }
   for (const [, , selector, body] of rules) {

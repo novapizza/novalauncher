@@ -1,6 +1,52 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as version from "./version.js";
 import { inferFormat, isNewerVersion, parseLatestVersion } from "./version.js";
+
+const parseReleaseInfo = (...args) => version.parseReleaseInfo(...args);
+
+// The electron-builder latest.yml the install engine reads (src-tauri/src/install/tests.rs).
+const LATEST_YML =
+  "version: 1.6.18\nfiles:\n  - url: NovaPad-Setup-1.6.18.exe\n    sha512: abc=\n    size: 18400000\n" +
+  "path: NovaPad-Setup-1.6.18.exe\nsha512: abc=\nreleaseDate: '2026-11-26T10:00:00.000Z'\n";
+
+test("reads the download size and release date of a latest.yml with one installer", () => {
+  assert.deepEqual(parseReleaseInfo(LATEST_YML, "yaml"), { size: 18_400_000, releaseDate: "2026-11-26T10:00:00.000Z" });
+});
+
+test("reads files listed at the indent of files: itself", () => {
+  const yaml = "version: 1.0.0\nfiles:\n- url: A.exe\n  size: 15\nreleaseDate: \"2026-11-26T10:00:00Z\"\n";
+
+  assert.deepEqual(parseReleaseInfo(yaml, "yaml"), { size: 15, releaseDate: "2026-11-26T10:00:00.000Z" });
+});
+
+test("gives no size when the manifest lists several installers, as the engine picks one by architecture", () => {
+  const yaml =
+    "version: 1.6.18\nfiles:\n  - url: NovaPad-1.6.18-mac-x64.zip\n    size: 15\n  - url: NovaPad-1.6.18-mac-arm64.zip\n    size: 16\n" +
+    "releaseDate: '2026-11-26T10:00:00.000Z'\n";
+
+  assert.deepEqual(parseReleaseInfo(yaml, "yaml"), { releaseDate: "2026-11-26T10:00:00.000Z" });
+});
+
+test("ignores a size or release date that is not a plain byte count or date", () => {
+  for (const [size, date] of [
+    ["0", "yesterday"],
+    ["15.5", "2026-13-45T99:00:00Z"],
+    ["-3", "<b>2026</b>"],
+    ["99999999999999999999", ""],
+  ]) {
+    const yaml = `version: 1.0.0\nfiles:\n  - url: A.exe\n    size: ${size}\nreleaseDate: ${date}\n`;
+    assert.deepEqual(parseReleaseInfo(yaml, "yaml"), {}, `size ${size}, date ${date}`);
+  }
+});
+
+test("ignores keys nested elsewhere and reads nothing from json or appcast manifests", () => {
+  const nested = "version: 1.0.0\nwindows:\n  size: 15\n  releaseDate: '2026-11-26T10:00:00.000Z'\n";
+
+  assert.deepEqual(parseReleaseInfo(nested, "yaml"), {});
+  assert.deepEqual(parseReleaseInfo('{"version":"1.0.0","size":15}', "json"), {});
+  assert.deepEqual(parseReleaseInfo("<item><pubDate>x</pubDate></item>", "appcast"), {});
+});
 
 test("infers the manifest format from its file name like novasuite", () => {
   assert.equal(inferFormat("appcast.xml"), "appcast");
