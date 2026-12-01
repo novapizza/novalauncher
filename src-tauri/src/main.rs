@@ -288,18 +288,20 @@ fn resume_install(product_id: String) -> Result<(), String> {
 }
 
 /// Release notes of a product's latest release, for View Changelog (NOV-103):
-/// `invoke('release_notes', { productId })` resolves to `{ version, notes }`
-/// (each a string or null) read from the release manifest the install uses.
-/// On a blocking thread, as it fetches the manifest.
+/// `invoke('release_notes', { productId })` resolves to `{ version, notes,
+/// changelog }` (each a string or null): version and notes read from the
+/// release manifest the install uses, changelog the body of the GitHub
+/// release the notes link to (NOV-109). On a blocking thread, as it fetches
+/// the manifest and the release.
 #[tauri::command]
 async fn release_notes(product_id: String) -> Result<serde_json::Value, String> {
     let os = install::Os::current().ok_or("release notes are only read on Windows and macOS")?;
     tauri::async_runtime::spawn_blocking(move || {
-        install::release_notes(install::PRODUCTS, &product_id, os, &install::RealSystem)
+        let notes = install::release_notes(install::PRODUCTS, &product_id, os, &install::RealSystem)?;
+        Ok::<_, install::InstallError>(install::release_notes_payload(&notes, &install::RealSystem))
     })
     .await
     .map_err(|error| format!("reading release notes stopped unexpectedly: {error}"))?
-    .map(|notes| notes.payload())
     .map_err(|error| error.to_string())
 }
 

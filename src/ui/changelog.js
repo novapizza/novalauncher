@@ -12,7 +12,7 @@ function errorMessage(error) {
 
 // invoke: window.__TAURI__ core.invoke. onChange: the states changed, redraw.
 // states(): per slug { open, state: "loading" | "ready" | "error", version?,
-// notes?, message? }.
+// notes?, changelog?, message? }.
 export function createChangelogs({ invoke, onChange }) {
   const states = {};
 
@@ -27,6 +27,9 @@ export function createChangelogs({ invoke, onChange }) {
     try {
       const answer = await invoke("release_notes", { productId: slug });
       entry = { state: "ready", version: text(answer?.version), notes: text(answer?.notes) };
+      // The GitHub release text (NOV-109), when the engine could read it.
+      const changelog = text(answer?.changelog);
+      if (changelog) entry.changelog = changelog;
     } catch (error) {
       entry = { state: "error", message: errorMessage(error) };
     }

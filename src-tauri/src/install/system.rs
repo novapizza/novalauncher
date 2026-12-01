@@ -20,6 +20,10 @@ pub struct RealSystem;
 /// A download ended because its progress callback asked to stop (cancel).
 const STOPPED: &str = "stopped";
 
+/// Whole-request limit of a GitHub release lookup: the changelog waits on it,
+/// and the release link is shown instead once it runs out.
+const GITHUB_TIMEOUT: Duration = Duration::from_secs(8);
+
 const HDIUTIL: &str = "/usr/bin/hdiutil";
 const DITTO: &str = "/usr/bin/ditto";
 const CODESIGN: &str = "/usr/bin/codesign";
@@ -122,6 +126,28 @@ impl System for RealSystem {
             return Err(format!("larger than {max_bytes} bytes"));
         }
         String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())
+    }
+
+    /// Unauthenticated (no token): a private repo answers 404 and the rate
+    /// limit 403 or 429, and View Changelog then keeps the release link.
+    fn fetch_github(&self, url: &Url, max_bytes: u64) -> Result<Option<String>, String> {
+        let response = client(GITHUB_TIMEOUT)?
+            .get(url.clone())
+            // GitHub refuses API requests without a User-Agent.
+            .header(reqwest::header::USER_AGENT, "novalauncher")
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .send()
+            .map_err(|error| error.to_string())?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let response = response.error_for_status().map_err(|error| error.to_string())?;
+        let mut bytes = Vec::new();
+        response.take(max_bytes + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(format!("larger than {max_bytes} bytes"));
+        }
+        String::from_utf8(bytes).map(Some).map_err(|_| "not UTF-8 text".to_string())
     }
 
     fn download(
