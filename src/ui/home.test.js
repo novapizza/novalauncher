@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import catalog from "./catalog.data.js";
 import { createChangelogs } from "./changelog.js";
-import { WHATS_NEW, renderView } from "./view.js";
+import { WHATS_NEW, latestReleaseSlugs, renderView } from "./view.js";
 
 const LINK = "https://github.com/novapizza/novaproxy/releases/tag/v2.4.0";
 
@@ -147,6 +147,119 @@ test("home: the Nova Cirrus card is left out when the catalog has no Nova Cirrus
   assert.doesNotMatch(html, /home-cirrus/);
 });
 
+// Quick Launch (NOV-126): the installed apps this OS can launch, from the
+// installed-app lookup, each with the same Launch action as the All Apps card.
+
+const quickLaunch = (html) => {
+  const start = html.indexOf('<section class="app-section" data-section="quick-launch"');
+  assert.notEqual(start, -1, "Quick Launch rendered");
+  return html.slice(start, html.indexOf("</section>", start));
+};
+
+const launchSlugs = (html) => [...quickLaunch(html).matchAll(/class="home-launch" data-slug="([^"]+)"/g)].map((m) => m[1]);
+
+test("home: Quick Launch shows each installed app as a launch card", () => {
+  const html = home({
+    platform: "windows",
+    checking: false,
+    installed: { novaproxy: { version: "2.4.0", location: "C:\\Apps\\NovaProxy" }, novapad: { version: "1.9.2", location: "" } },
+  });
+  const row = quickLaunch(html);
+
+  assert.match(row, /01 \/ Installed/);
+  assert.match(row, /<h2>Quick Launch<\/h2>/);
+  assert.deepEqual(launchSlugs(html), ["novapad", "novaproxy"]);
+  const pad = row.slice(row.indexOf('data-slug="novapad"'), row.indexOf("</article>", row.indexOf('data-slug="novapad"')));
+  assert.match(pad, /<svg class="app-icon" data-glyph="braces"/);
+  assert.match(pad, /<span class="home-version mono">v1\.9\.2<\/span>/);
+  assert.match(pad, /<h3>NovaPad<\/h3>/);
+  assert.match(pad, /The editor\. A fast, modern text and code editor with live previews\./);
+  assert.match(pad, /<button class="btn btn-secondary" type="button" data-action="launch" data-slug="novapad">Launch<\/button>/);
+  assert.doesNotMatch(row, /can&#39;t be detected|can't be detected|no launch data/);
+});
+
+test("home: Quick Launch leaves out installed apps this OS has no launch id for", () => {
+  // novaclipboard has only a macOS bundle id in novasuite.
+  const html = home({ platform: "windows", checking: false, installed: { novaclipboard: { version: "1.2.0", location: "" }, nmtr: { version: "1.8.0", location: "" } } });
+
+  assert.deepEqual(launchSlugs(html), ["nmtr"]);
+});
+
+test("home: Quick Launch says so when no installed app was found", () => {
+  const row = quickLaunch(home({ platform: "windows", checking: false, installed: {} }));
+
+  assert.match(row, /<div class="empty-state">No installed Nova apps were found on this computer\. /);
+  assert.match(row, /<button class="btn btn-secondary" type="button" data-nav="apps">Browse all apps<\/button>/);
+  assert.doesNotMatch(row, /home-launch/);
+});
+
+// First paint: the cached lookup is drawn at once; the row fills when detection ends.
+test("home: Quick Launch says it is looking while the first detection runs", () => {
+  assert.match(quickLaunch(home({ platform: "windows", checking: true, installed: {} })), /Looking for installed apps…/);
+  assert.deepEqual(launchSlugs(home({ platform: "windows", checking: true, installed: { nmtr: { version: "1.8.0", location: "" } } })), ["nmtr"]);
+});
+
+// Hero (design code.html:32, :46).
+test("home: the hero offers Star on GitHub", () => {
+  assert.match(home(), /<div class="hero-actions">[\s\S]*<button class="btn btn-secondary" type="button" data-action="open-github">Star on GitHub<\/button>/);
+});
+
+test("home: the hero shows the 100% open source figure", () => {
+  assert.match(home(), /<strong class="home-open">100%<\/strong>\s*<span>open source<\/span>/);
+});
+
+// What's New and Latest Release Notes per platform (NOV-126).
+
+const releaseSlugs = (html) => [...whatsNew(html).matchAll(/class="home-release" data-slug="([^"]+)"/g)].map((m) => m[1]);
+const noteSlugs = (html) => [...html.matchAll(/class="home-note" data-slug="([^"]+)"/g)].map((m) => m[1]);
+
+test("home: Latest Release Notes shows NovaProxy, NovaFinder and nmtr as in the design", () => {
+  const html = home({ platform: "mac" });
+
+  assert.deepEqual(noteSlugs(html), ["novaproxy", "novafinder", "nmtr"]);
+  assert.deepEqual(latestReleaseSlugs(catalog.products, { platform: "mac", releases: {} }), ["novaproxy", "novafinder", "nmtr"]);
+});
+
+test("home: on macOS What's New keeps the design's pair, which both have a macOS release", () => {
+  const html = home({ platform: "mac", releases: { novapad: { releaseDate: "2026-11-30T00:00:00Z" }, lumia: { releaseDate: "2026-11-29T00:00:00Z" } } });
+
+  assert.deepEqual(releaseSlugs(html), ["novafinder", "novaproxy"]);
+});
+
+test("home: on Windows What's New shows the two products with the newest Windows release", () => {
+  const releases = {
+    novaproxy: { releaseDate: "2026-10-01T00:00:00Z" },
+    novapdf: { releaseDate: "2026-11-28T00:00:00Z" },
+    nmtr: { releaseDate: "2026-11-30T00:00:00Z" },
+    lumia: { releaseDate: "2026-11-20T00:00:00Z" },
+  };
+  const html = home({ platform: "windows", releases });
+
+  assert.deepEqual(releaseSlugs(html), ["nmtr", "novapdf"]);
+  assert.match(whatsNew(html), /2 Releases/);
+  assert.deepEqual(noteSlugs(html), ["nmtr", "novapdf", "lumia"]);
+  assert.deepEqual(latestReleaseSlugs(catalog.products, { platform: "windows", releases }), ["nmtr", "novapdf", "lumia"]);
+});
+
+// Before the manifests are read there is no release date: the design's
+// products that have a Windows release come first, then catalog order.
+test("home: on Windows, before release dates are read, the design's products with a Windows release come first", () => {
+  const html = home({ platform: "windows" });
+
+  assert.deepEqual(releaseSlugs(html), ["novaproxy", "nmtr"]);
+  assert.deepEqual(noteSlugs(html), ["novaproxy", "nmtr", "novapad"]);
+});
+
+test("home: What's New never shows a product without a release on this platform", () => {
+  const html = home({
+    platform: "windows",
+    changelogs: { novafinder: { open: false, state: "error", message: "novafinder has no windows release" } },
+  });
+
+  assert.doesNotMatch(html, /data-slug="novafinder"/);
+  assert.doesNotMatch(html, /has no windows release/);
+});
+
 // changelog.js: Home reads the release notes without opening View Changelog.
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -220,7 +333,17 @@ function themeVars(theme) {
 
 test("home: the new parts take their colours from both themes", () => {
   const rules = [...css.matchAll(/(^|\})\s*([^{}]*\.home-[^{}]*)\{([^}]*)\}/gm)];
-  for (const selector of [".home-news", ".home-release", ".home-version", ".home-note", ".home-cirrus", ".home-soon", ".home-status"]) {
+  for (const selector of [
+    ".home-news",
+    ".home-release",
+    ".home-version",
+    ".home-note",
+    ".home-cirrus",
+    ".home-soon",
+    ".home-status",
+    ".home-launch",
+    ".home-open",
+  ]) {
     assert.ok(rules.some((m) => m[2].includes(selector)), `rule for ${selector}`);
   }
   for (const [, , selector, body] of rules) {
