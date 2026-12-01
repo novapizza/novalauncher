@@ -162,7 +162,7 @@ test("a failed background update leaves the app installed with Update failed and
   });
   const novapad = html.slice(html.indexOf('data-slug="novapad"'), html.indexOf("</article>", html.indexOf('data-slug="novapad"')));
   assert.match(novapad, /Update failed: hash mismatch/);
-  assert.match(novapad, /data-action="update" data-slug="novapad">Retry</);
+  assert.match(novapad, /data-action="update" data-slug="novapad"><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry</);
   assert.match(novapad, /Update · v1\.7\.0/);
   const nmtr = html.slice(html.indexOf('data-slug="nmtr"'), html.indexOf("</article>", html.indexOf('data-slug="nmtr"')));
   assert.match(nmtr, /data-action="launch"/);

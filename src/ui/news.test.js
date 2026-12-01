@@ -251,7 +251,7 @@ test("news page: the roadmap card shows the coming-soon app, and Notify Me opens
   assert.match(feature, /<h2>Nova Cirrus<\/h2>/);
   assert.match(feature, /Storage, your way\./);
   assert.match(feature, /Self-hostable object storage\./);
-  assert.match(feature, /<button class="btn btn-primary" type="button" data-action="open-page" data-slug="cirrus"[^>]*>Notify Me<\/button>/);
+  assert.match(feature, /<button class="btn btn-primary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify Me<\/button>/);
 });
 
 test("news page: the Releases tab hides the roadmap and the Roadmap tab hides the releases", () => {

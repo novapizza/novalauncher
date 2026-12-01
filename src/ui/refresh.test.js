@@ -289,10 +289,10 @@ test("launcher left running: a release published meanwhile turns Launch into Upd
   clock.now = 3 * 60 * MINUTE;
   await refresher.refreshIfStale(); // Window shown again from the tray.
 
-  assert.match(cardOf("nmtr"), /Update · v1\.0\.6<.*data-action="update"[^>]*>Update</s);
+  assert.match(cardOf("nmtr"), /Update · v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
   assert.doesNotMatch(cardOf("nmtr"), /data-action="launch"/);
-  assert.match(cardOf("novapad"), /Installed · v1\.6\.18<.*data-action="launch"[^>]*>Launch</s);
-  assert.match(cardOf("novagitx"), /Available · v1\.0\.3<.*data-action="install"[^>]*>Install</s);
+  assert.match(cardOf("novapad"), /Installed · v1\.6\.18<.*data-action="launch"[^>]*><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch</s);
+  assert.match(cardOf("novagitx"), /Available · v1\.0\.3<.*data-action="install"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</s);
 });
 
 // NOV-120: the same scenario through the handler main.js runs on window focus
@@ -332,7 +332,7 @@ test("window shown again: an installed app older than a release published meanwh
   await settled();
 
   assert.deepEqual(reads, [0, 3 * 60 * MINUTE], "the handler itself re-read the latest versions");
-  assert.match(app.card(), /Update · v1\.0\.6<.*data-action="update"[^>]*>Update</s);
+  assert.match(app.card(), /Update · v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
   assert.doesNotMatch(app.card(), /data-action="launch"/);
 });
 
