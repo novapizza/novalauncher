@@ -54,8 +54,8 @@ test("renders one section per novasuite group, in order, with its app count", ()
   const html = apps();
 
   assert.ok(html.indexOf("Developer tools") < html.indexOf("Everyday utilities"));
-  assert.match(html, /02 \/ Developer tools/i);
-  assert.match(html, /03 \/ Everyday utilities/i);
+  assert.match(html, /<h2>Developer tools<\/h2>/);
+  assert.match(html, /<h2>Everyday utilities<\/h2>/);
   assert.equal((html.match(/>2 apps</g) ?? []).length, 2);
 });
 

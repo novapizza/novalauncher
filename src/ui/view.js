@@ -228,7 +228,6 @@ function pill(id, label, active) {
 
 function renderApps({ snapshot, state, versions, installed = {}, installs = {}, platform = null }) {
   const { groups, products } = snapshot;
-  const ready = products.filter(isReleased).length;
   const pills = [
     pill("all", "All", state.filter),
     pill("installed", "Installed", state.filter),
@@ -237,13 +236,12 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
   ].join("");
 
   const sections = groups
-    .map((g, i) => {
+    .map((g) => {
       const cards = products.filter((p) => p.group === g.id && matches(p, state, installed));
       if (cards.length === 0) return "";
       return (
         `<section class="app-section" data-group="${esc(g.id)}">` +
-        `<div class="section-head"><div><span class="eyebrow">${String(i + 2).padStart(2, "0")} / ${esc(g.title)}</span>` +
-        `<h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
+        `<div class="section-head"><div><h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
         `<span class="count">${plural(cards.length, "app")}</span></div>` +
         `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed, installs, platform)).join("")}</div></section>`
       );
@@ -259,10 +257,7 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
   }
 
   return (
-    `<section class="library-head"><div class="library-intro"><span class="eyebrow">01 / All apps library</span>` +
-    `<p class="lead">${esc(summaryLine(products))}</p></div>` +
-    `<div class="stats-card"><span><strong>${products.length}</strong> apps</span><span class="sep">/</span>` +
-    `<span><strong class="accent">${ready}</strong> ready</span></div></section>` +
+    `<section class="page-head"><div><h1>All Apps</h1><p class="lead">${esc(summaryLine(products))}</p></div></section>` +
     `<div class="filter-bar" role="toolbar" aria-label="Filter apps">${pills}</div>` +
     sections +
     empty +
@@ -370,7 +365,7 @@ function quickLaunch(products, { installed, platform, checking }) {
       `<button class="btn btn-secondary" type="button" data-nav="apps">${icon("grid")}Browse all apps</button></div>`;
   }
   return (
-    `<section class="app-section" data-section="quick-launch"><div class="section-head"><div><span class="eyebrow">01 / Installed</span><h2>Quick Launch</h2></div></div>` +
+    `<section class="app-section" data-section="quick-launch"><div class="section-head"><h2>Quick Launch</h2></div>` +
     `${row}</section>`
   );
 }
@@ -380,7 +375,7 @@ function launchCard(p, app) {
   return (
     `<article class="home-launch" data-slug="${esc(p.slug)}"><div class="card-top">${renderIcon(p)}${version}</div>` +
     `<h3>${esc(p.name)}</h3><p class="muted">${esc(p.blurb)} ${esc(p.short)}</p>` +
-    `<button class="btn btn-secondary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button></article>`
+    `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button></article>`
   );
 }
 
@@ -399,8 +394,11 @@ function renderHome({
   const featured = pickReleases(products, WHATS_NEW, WHATS_NEW.length, { platform, releases });
   const notes = latestReleaseSlugs(products, { platform, releases }).map((slug) => products.find((p) => p.slug === slug));
   const cirrus = products.find((p) => p.slug === COMING_SOON && !isReleased(p));
+  // A launcher opens on what can be launched: Quick Launch leads, the suite's
+  // introduction and news follow.
   return (
-    `<section class="home-grid"><div class="hero"><span class="chip mono">Open source · Cross-platform</span>` +
+    quickLaunch(products, { installed, platform, checking }) +
+    `<section class="home-grid"><div class="hero"><span class="chip">Open source · Cross-platform</span>` +
     `<h1>Small tools. <span class="accent">Rising stars.</span></h1>` +
     `<p class="lead">Nova Suite is a family of desktop apps for developers and everyday work. Each one does a single job well.</p>` +
     `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">${icon("grid")}Explore the apps</button>` +
@@ -410,9 +408,7 @@ function renderHome({
     `<div><strong class="home-open">100%</strong> <span>open source</span></div></div></div>` +
     whatsNewCard(featured, versions) +
     `</section>` +
-    quickLaunch(products, { installed, platform, checking }) +
-    `<section class="app-section" data-section="home-releases"><div class="section-head"><div><span class="eyebrow">02 / Changelog &amp; Roadmap</span>` +
-    `<h2>Recently Updated &amp; News</h2></div></div><div class="home-split">` +
+    `<section class="app-section" data-section="home-releases"><div class="section-head"><h2>Recently Updated &amp; News</h2></div><div class="home-split">` +
     `<div class="home-notes"><h3>Latest Release Notes</h3>${notes.map((p) => releaseNote(p, { groups, versions, changelogs, releases, now })).join("")}</div>` +
     `${cirrus ? comingSoonCard(cirrus, versions) : ""}</div></section>` +
     footer()
@@ -424,11 +420,8 @@ const PAGE_UPDATE = { ...UPDATE, style: "btn-primary" };
 
 const clock = (date) => [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
 
-function sectionHead(number, eyebrow, title, count) {
-  return (
-    `<div class="section-head"><div><span class="eyebrow">${number} / ${eyebrow}</span><h2>${title}</h2></div>` +
-    `<span class="count">${count}</span></div>`
-  );
+function sectionHead(title, count) {
+  return `<div class="section-head"><h2>${title}</h2><span class="count">${count}</span></div>`;
 }
 
 function versionText(version) {
@@ -608,7 +601,7 @@ function renderDownloads({
 
   const activeRows = running.map((p) => activeRow(p, installs[p.slug], own(versions, p.slug), platform)).join("");
   const active =
-    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", bandwidth(running.map((p) => installs[p.slug])))}` +
+    `<section class="app-section" data-section="active">${sectionHead("Active Downloads", bandwidth(running.map((p) => installs[p.slug])))}` +
     (activeRows ? `<div class="dl-list">${activeRows}</div>` : `<div class="empty-state">Nothing is downloading.</div>`) +
     `</section>`;
 
@@ -632,7 +625,7 @@ function renderDownloads({
     })
     .join("");
   const pendingSection =
-    `<section class="app-section" data-section="pending">${sectionHead("02", "Updates", "Pending Updates", `${startable.length} ready`)}` +
+    `<section class="app-section" data-section="pending">${sectionHead("Pending Updates", `${startable.length} ready`)}` +
     (pendingCards ? `<div class="dl-grid">${pendingCards}</div>` : `<div class="empty-state">Every installed app is up to date.</div>`) +
     `</section>`;
 
@@ -651,7 +644,7 @@ function renderDownloads({
   const verifiedCount = current.filter(isVerified).length;
   const currentCount = verifiedCount ? `${plural(verifiedCount, "app")} verified` : plural(current.length, "app");
   const currentSection =
-    `<section class="app-section" data-section="current">${sectionHead("03", "Installed", "Installed &amp; Up-to-Date", currentCount)}` +
+    `<section class="app-section" data-section="current">${sectionHead("Installed &amp; Up-to-Date", currentCount)}` +
     (currentRows
       ? `<div class="row-grid">${currentRows}</div>`
       : `<div class="empty-state">No installed Nova apps were found on this computer. ` +
@@ -738,7 +731,7 @@ function renderNews({ snapshot, state = {}, news = {}, now = new Date() }) {
     `<div><strong>${products.length}</strong><span>Apps</span></div><div><strong class="accent">${ready}</strong><span>Ready</span></div></div>` +
     `<p class="muted">Releases are read from the novapizza organisation on GitHub.</p></div></aside>`;
   return (
-    `<section class="news-head"><div><span class="eyebrow">03 / Dispatch · Nova Suite Launcher</span><h1>News &amp; Changelog</h1>` +
+    `<section class="news-head"><div><h1>News &amp; Changelog</h1>` +
     `<p class="muted">Release notes and roadmap milestones across all ${products.length} Nova Suite apps.</p></div>` +
     `<div class="filter-bar" role="toolbar" aria-label="Filter news">${NEWS_TABS.map((tab) => newsTab(tab, filter)).join("")}</div></section>` +
     roadmap +
@@ -751,9 +744,9 @@ function renderSettings({ themeChoice, autoUpdate = false }) {
   const option = (value, label) =>
     `<label class="radio"><input type="radio" name="theme" value="${value}"${themeChoice === value ? " checked" : ""}> ${label}</label>`;
   return (
-    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">Settings</span><h2>Appearance</h2></div></div>` +
-    `<fieldset class="panel theme-choice"><legend>Theme</legend>${option("system", "Match system")}${option("light", "Light")}${option("dark", "Dark")}</fieldset></section>` +
-    `<section class="app-section"><div class="section-head"><div><span class="eyebrow">Settings</span><h2>Updates</h2></div></div>` +
+    `<section class="page-head"><div><h1>Settings</h1></div></section>` +
+    `<section class="settings">` +
+    `<fieldset class="panel theme-choice"><legend>Theme</legend>${option("system", "Match system")}${option("light", "Light")}${option("dark", "Dark")}</fieldset>` +
     `<fieldset class="panel update-choice"><legend>Auto-update</legend>` +
     `<label class="switch"><input type="checkbox" role="switch" name="auto-update"${autoUpdate ? " checked" : ""}> Update installed apps automatically</label>` +
     `<p class="muted">After the launcher checks for updates, out-of-date apps are updated in the background, with the same checks as the Update button.</p></fieldset></section>`

@@ -1,14 +1,69 @@
 /* Tokens from the Stitch design systems in stitch_novasuite_app_launcher:
    dark = obsidian_lavender/DESIGN.md, light = alabaster_lavender/DESIGN.md.
-   Fonts are the design's families when installed locally; nothing is loaded
-   from the network before first paint, so system fallbacks follow. */
+
+   The design's three families ship with the app (fonts/, SIL Open Font
+   License), so every computer shows the same type. They are read from the
+   app's own files, never the network; the system fallbacks show until they
+   are read (font-display: swap), so the first frame does not wait for them. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("fonts/space-grotesk.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+}
+
+/* The system, in one place. Rules below take their type, corners and colours
+   from these tokens and the theme blocks, not from literals.
+
+   Type: three families, three jobs.
+     --font-head  Space Grotesk: names and headings.
+     --font-body  Inter: everything a person wrote (labels, buttons, prose).
+     --font-mono  JetBrains Mono: values a machine produced (versions, sizes,
+                  speeds, times, URLs, code). Never for labels.
+   Roles (use as `font: var(--font-…)`):
+     display 32  the Home hero only      page    26  one h1 per page
+     section 20  h2 of a page section    title   16  card and panel names
+     lead    15  intro sentence          body    14  default text
+     small   12  secondary text          label   12  tags, pills, captions
+     data    12  machine values
+
+   Corners: xs = tags, sm = controls (buttons, inputs, nav), md = cards and
+   panels, lg = the hero, pill = filter pills, counters and switches. */
 :root {
   --font-head: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --font-body: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-display: 700 32px/40px var(--font-head);
+  --font-page: 600 26px/34px var(--font-head);
+  --font-section: 600 20px/28px var(--font-head);
+  --font-title: 600 16px/24px var(--font-head);
+  --font-lead: 400 15px/24px var(--font-body);
+  --font-text: 400 14px/20px var(--font-body);
+  --font-small: 400 12px/18px var(--font-body);
+  --font-label: 500 12px/16px var(--font-body);
+  --font-data: 500 12px/16px var(--font-mono);
+  --radius-xs: 0.375rem;
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
   --radius-lg: 1rem;
+  --radius-pill: 999px;
   color-scheme: dark;
 }
 
@@ -78,7 +133,7 @@
   --btn-primary-text: #ffffff;
   --btn-secondary-bg: #ffffff;
   --btn-secondary-text: #111827;
-  --btn-secondary-border: #111827;
+  --btn-secondary-border: #d5d1e0;
   --badge-bg: #ede9fe;
   --badge-text: #6d28d9;
   --warn: #b45309;
@@ -112,11 +167,39 @@ body {
 
 body {
   display: grid;
-  grid-template-columns: 16rem 1fr;
+  grid-template-columns: 16.5rem 1fr;
   background: var(--bg-art); /* CSS only: painted with the first frame, nothing to fetch. */
   color: var(--text);
-  font: 400 14px/20px var(--font-body);
+  font: var(--font-text);
+  -webkit-font-smoothing: antialiased;
   overflow: hidden;
+  /* A desktop app, not a page: its labels are not selected by a drag. Text a
+     person may want to copy (release notes, links, errors) opts back in. */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+h1 {
+  font: var(--font-page);
+  letter-spacing: -0.015em;
+}
+
+h2 {
+  font: var(--font-section);
+  letter-spacing: -0.01em;
+}
+
+h3 {
+  font: var(--font-title);
 }
 
 button {
@@ -124,8 +207,32 @@ button {
   color: inherit;
 }
 
+img {
+  -webkit-user-drag: none;
+}
+
 svg {
   flex: none;
+}
+
+/* One focus ring for every control, shown for the keyboard only. */
+:focus-visible {
+  outline: 2px solid var(--btn-primary-bg);
+  outline-offset: 2px;
+}
+
+/* One change of state for every control: quick, colour only. */
+.btn,
+.nav-item,
+.filter-pill,
+.app-card,
+.radio,
+.search input {
+  transition:
+    background-color 0.12s ease-out,
+    border-color 0.12s ease-out,
+    color 0.12s ease-out,
+    box-shadow 0.12s ease-out;
 }
 
 /* Button and navigation icons (icons.js): novasuite's lucide style, in the text colour. */
@@ -145,7 +252,12 @@ svg {
   clip-path: inset(50%);
 }
 
-.mono,
+/* Machine values only: versions, sizes, speeds, times. */
+.mono {
+  font: var(--font-data);
+}
+
+/* Small human-written labels. */
 .eyebrow,
 .brand-tag,
 .status-pill,
@@ -153,12 +265,8 @@ svg {
 .count,
 .platforms,
 .no-launch,
-.filter-pill,
-.stats-card {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 14px;
-  letter-spacing: 0.04em;
+.filter-pill {
+  font: var(--font-label);
 }
 
 .accent {
@@ -173,8 +281,8 @@ svg {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 2rem;
-  padding: 1.5rem 1rem;
+  gap: 1.5rem;
+  padding: 1.25rem 0.75rem;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
@@ -193,18 +301,20 @@ svg {
 
 .brand-name {
   display: block;
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
+  letter-spacing: 0.04em;
 }
 
 .brand-tag {
   display: block;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.125rem;
 }
 
 .nav-bottom {
@@ -214,15 +324,17 @@ svg {
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.625rem;
   width: 100%;
-  padding: 0.5rem 1rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font-weight: 500;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -240,17 +352,19 @@ svg {
 .nav-item[aria-current="page"] {
   background: var(--nav-active-bg);
   color: var(--nav-active-text);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* Number of updates available, on the Downloads & Updates item. */
 .nav-badge {
+  min-width: 1.25rem;
   margin-left: auto;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius-pill);
   background: var(--btn-update-bg);
   color: var(--btn-update-text);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-data);
+  text-align: center;
 }
 
 .nav-badge[hidden] {
@@ -268,58 +382,96 @@ svg {
 .topbar {
   display: flex;
   align-items: center;
-  height: 4rem;
-  padding: 0 1.5rem;
+  height: 3.5rem;
+  padding: 0 2rem;
   border-bottom: 1px solid var(--border);
 }
 
 .search {
   position: relative;
   flex: 1;
-  max-width: 36rem;
+  max-width: 32rem;
 }
 
 .search svg {
   position: absolute;
   left: 0.75rem;
   top: 50%;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   transform: translateY(-50%);
   fill: none;
   stroke: var(--muted);
   stroke-width: 1.8;
   stroke-linecap: round;
+  pointer-events: none;
 }
 
 .search input {
   width: 100%;
-  padding: 0.5rem 1rem 0.5rem 2.5rem;
+  height: 2.25rem;
+  padding: 0 3.75rem 0 2.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--chip);
   color: var(--text);
   font: inherit;
   outline: none;
+  cursor: text;
+}
+
+.search input::placeholder {
+  color: var(--outline);
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search input:hover {
+  background: var(--card-hover);
 }
 
 .search input:focus {
-  border-color: var(--accent);
+  border-color: var(--btn-primary-bg);
+  background: var(--chip);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--btn-primary-bg) 25%, transparent);
+}
+
+/* The shortcut that focuses the search (main.js words it for this OS). */
+.search-key {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius-xs);
+  background: var(--card-hover);
+  color: var(--muted);
+  font: var(--font-data);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search input:focus ~ .search-key {
+  visibility: hidden;
 }
 
 main {
   flex: 1;
   overflow-y: auto;
-  padding: 1rem 1.5rem 2rem;
+  padding: 1.5rem 2rem 2rem;
   outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--outline) 45%, transparent) transparent;
+  scrollbar-gutter: stable;
 }
 
 main > * + * {
   margin-top: 2rem;
 }
 
-/* Library header */
-.library-head {
+/* Page header: one h1 and one sentence, the same on every page. */
+.page-head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
@@ -327,64 +479,45 @@ main > * + * {
   gap: 1rem;
 }
 
-.eyebrow {
-  display: block;
-  color: var(--accent);
-  text-transform: uppercase;
+.page-head + * {
+  margin-top: 1.25rem;
 }
 
 .lead {
-  margin: 0.25rem 0 0;
+  margin-top: 0.25rem;
   color: var(--muted);
-  font-size: 16px;
-  line-height: 24px;
+  font: var(--font-lead);
 }
 
-.stats-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--chip);
+/* A panel's caption (News & Changelog side panels). */
+.eyebrow {
+  display: block;
   color: var(--muted);
-  box-shadow: var(--shadow);
-}
-
-.stats-card strong {
-  color: var(--text);
-  font: 600 18px/26px var(--font-head);
-}
-
-.stats-card strong.accent {
-  color: var(--accent);
-}
-
-.sep {
-  color: var(--outline);
 }
 
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.375rem;
 }
 
 .filter-pill {
-  padding: 0.35rem 1rem;
+  min-height: 1.75rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--chip);
   color: var(--muted);
   cursor: pointer;
 }
 
 .filter-pill:hover {
+  background: var(--card-hover);
   color: var(--text);
 }
 
 .filter-pill[aria-pressed="true"] {
+  border-color: transparent;
   background: var(--pill-active-bg);
   color: var(--pill-active-text);
 }
@@ -395,38 +528,39 @@ main > * + * {
   align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.section-head h2 {
-  margin: 0.25rem 0 0;
-  font: 600 24px/32px var(--font-head);
-  letter-spacing: -0.01em;
+  margin-bottom: 0.75rem;
 }
 
 .section-head p {
-  margin: 0.25rem 0 0;
+  margin-top: 0.125rem;
+}
+
+/* Tags: one shape and one type for every small fact about an app. */
+.status-pill,
+.chip,
+.count {
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-xs);
+  background: var(--chip);
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .count {
-  padding: 0.25rem 0.5rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--chip);
-  color: var(--muted);
 }
 
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .app-card {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 1.5rem;
+  gap: 0.875rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
@@ -449,8 +583,8 @@ main > * + * {
 }
 
 .app-icon {
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
 }
 
 .app-icon.monogram {
@@ -459,7 +593,7 @@ main > * + * {
   border-radius: var(--radius-md);
   background: var(--chip);
   color: var(--accent);
-  font: 700 18px/1 var(--font-head);
+  font: var(--font-title);
 }
 
 .pills {
@@ -467,14 +601,6 @@ main > * + * {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.25rem;
-}
-
-.status-pill,
-.chip {
-  padding: 0.25rem 0.5rem;
-  border-radius: var(--radius-sm);
-  background: var(--chip);
-  color: var(--muted);
 }
 
 .status-pill.available {
@@ -516,19 +642,17 @@ main > * + * {
 /* The name never wraps, shrinks or clips; the tagline moves under it instead. */
 .card-title h3 {
   flex: none;
-  margin: 0;
-  font: 600 18px/26px var(--font-head);
   white-space: nowrap;
 }
 
 .blurb {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-label);
 }
 
 .short {
   display: -webkit-box;
-  margin: 0.25rem 0 0;
+  margin-top: 0.25rem;
   overflow: hidden;
   color: var(--muted);
   -webkit-line-clamp: 2;
@@ -540,6 +664,7 @@ main > * + * {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  min-height: 2rem;
 }
 
 .platforms {
@@ -572,6 +697,7 @@ main > * + * {
 
 .install-progress::-webkit-progress-value {
   background: var(--accent);
+  transition: width 0.2s linear;
 }
 
 /* No percent known: a band sweeps the bar. */
@@ -586,12 +712,6 @@ main > * + * {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .install-progress:not([value])::-webkit-progress-bar {
-    animation: none;
-  }
-}
-
 .install-status {
   color: var(--muted);
   font-size: 12px;
@@ -599,7 +719,7 @@ main > * + * {
 
 .install-status.success {
   margin-left: auto;
-  padding: 0.25rem 0.5rem;
+  padding: 0.125rem 0.5rem;
   border-radius: var(--radius-sm);
   background: var(--installed-bg);
   color: var(--installed-text);
@@ -610,18 +730,29 @@ main > * + * {
   flex-basis: 100%;
   color: var(--warn);
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
+/* Buttons: one height, one corner, three ranks. Primary is the one action a
+   surface is for (Launch, Update All); secondary is everything beside it;
+   update is the amber "a newer version is waiting". */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
-  padding: 0.35rem 1rem;
+  min-height: 2rem;
+  padding: 0 0.875rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.btn:active {
+  transform: translateY(1px);
 }
 
 /* 18px as in the Stitch design and novasuite; shorter than the 20px line, so no button grows. */
@@ -646,52 +777,70 @@ main > * + * {
   color: var(--btn-update-text);
 }
 
+/* Hover moves each rank a step toward the text colour: lighter on the dark
+   theme, darker on the light one. A button never changes rank on hover. */
+.btn-primary:hover {
+  background: color-mix(in srgb, var(--btn-primary-bg) 86%, var(--text));
+}
+
 .btn-secondary:hover {
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-text);
+  background: color-mix(in srgb, var(--btn-secondary-bg) 90%, var(--text));
+}
+
+.btn-update:hover {
+  background: color-mix(in srgb, var(--btn-update-bg) 86%, var(--text));
 }
 
 .btn-ghost {
   background: transparent;
   border-color: var(--border);
   color: var(--outline);
+}
+
+.btn:disabled {
   cursor: default;
+  transform: none;
 }
 
 .empty-state,
 .panel {
-  padding: 1.5rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
   color: var(--muted);
 }
 
-/* Home */
+/* Home: what is installed comes first, then what is new. */
 .home-grid {
   display: grid;
   grid-template-columns: 2fr 1fr;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .hero {
-  padding: 2.5rem;
+  padding: 2rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card);
+  box-shadow: var(--shadow);
 }
 
 .hero h1 {
-  margin: 1rem 0;
-  font: 700 40px/48px var(--font-head);
+  margin: 0.75rem 0 0.5rem;
+  font: var(--font-display);
   letter-spacing: -0.02em;
+}
+
+.hero .lead {
+  max-width: 34rem;
 }
 
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin: 1.5rem 0;
+  margin: 1.25rem 0;
 }
 
 .hero-stats {
@@ -700,19 +849,18 @@ main > * + * {
 }
 
 .hero-stats strong {
-  display: block;
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 .hero-stats span {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-label);
 }
 
 .panel h2 {
-  margin: 0 0 1rem;
+  margin-bottom: 0.75rem;
   color: var(--text);
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 /* Home: What's New, Latest Release Notes and Nova Cirrus (NOV-113). Theme
@@ -723,9 +871,9 @@ main > * + * {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  padding: 1.5rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--shadow);
 }
@@ -748,23 +896,23 @@ main > * + * {
 .home-news h2,
 .home-notes h3,
 .home-cirrus h3 {
-  margin: 0;
   color: var(--text);
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 .home-count,
 .home-version {
   padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--versions-bg);
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-label);
 }
 
 .home-version {
   margin-left: auto;
   color: var(--accent);
+  font: var(--font-data);
 }
 
 .home-release,
@@ -772,20 +920,20 @@ main > * + * {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
-  padding: 1rem;
+  padding: 0.75rem 1rem;
   border-radius: var(--radius-sm);
   background: var(--chip);
 }
 
 .home-release p {
-  margin: 0;
-  font-size: 12px;
+  font: var(--font-small);
 }
 
 .home-release strong,
 .home-note-head strong,
 .home-cirrus-head strong {
   color: var(--text);
+  font-weight: 600;
 }
 
 .home-note-head .dl-ago {
@@ -804,7 +952,7 @@ main > * + * {
 .home-split {
   display: grid;
   grid-template-columns: 7fr 5fr;
-  gap: 1rem;
+  gap: 0.75rem;
   align-items: start;
 }
 
@@ -813,18 +961,13 @@ main > * + * {
   height: 2rem;
 }
 
-.home-cirrus p {
-  margin: 0;
-}
-
 .home-soon {
   margin-left: auto;
   padding: 0.125rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: var(--badge-bg);
   color: var(--badge-text);
-  font: 500 11px/14px var(--font-mono);
-  text-transform: uppercase;
+  font: var(--font-label);
 }
 
 .home-cirrus-foot {
@@ -833,10 +976,11 @@ main > * + * {
 
 .home-status {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-label);
 }
 
-/* Home: the hero's open-source figure and the Quick Launch cards (NOV-126). */
+/* Home: the hero's open-source figure and the Quick Launch tiles (NOV-126).
+   A tile is the launcher's main object: icon, name, version, Launch. */
 .hero-stats .home-open {
   color: var(--warn);
 }
@@ -844,12 +988,13 @@ main > * + * {
 .home-launch {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 1.5rem;
+  gap: 0.5rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--shadow);
+  transition: background-color 0.12s ease-out;
 }
 
 .home-launch:hover {
@@ -857,19 +1002,23 @@ main > * + * {
 }
 
 .home-launch h3 {
-  margin: 0;
+  margin-top: 0.25rem;
   color: var(--text);
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 .home-launch p {
+  display: -webkit-box;
   flex: 1;
-  margin: 0;
-  font-size: 12px;
+  overflow: hidden;
+  font: var(--font-small);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .home-launch .btn {
   width: 100%;
+  margin-top: 0.5rem;
 }
 
 .home-status::before {
@@ -889,20 +1038,18 @@ main > * + * {
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 1.5rem;
-  margin-bottom: 2rem;
+  gap: 1rem;
 }
 
 .news-head h1 {
-  margin: 0.25rem 0;
   color: var(--text);
-  font: 600 32px/40px var(--font-head);
-  letter-spacing: -0.015em;
+  font: var(--font-page);
 }
 
 .news-head p {
-  margin: 0;
   max-width: 36rem;
+  margin-top: 0.25rem;
+  font: var(--font-lead);
 }
 
 .news-feature,
@@ -912,27 +1059,25 @@ main > * + * {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  padding: 1.5rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--shadow);
 }
 
 .news-feature {
-  margin-bottom: 2rem;
   padding: 2rem;
+  border-radius: var(--radius-lg);
 }
 
 .news-feature h2 {
-  margin: 0;
   color: var(--text);
-  font: 700 40px/48px var(--font-head);
+  font: var(--font-display);
   letter-spacing: -0.02em;
 }
 
 .news-feature p {
-  margin: 0;
   max-width: 40rem;
 }
 
@@ -942,13 +1087,13 @@ main > * + * {
 
 .news-lead {
   color: var(--accent);
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 .news-grid {
   display: grid;
   grid-template-columns: 2fr 1fr;
-  gap: 2rem;
+  gap: 0.75rem;
   align-items: start;
 }
 
@@ -956,7 +1101,7 @@ main > * + * {
 .news-side {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 0.75rem;
 }
 
 .news-card-head,
@@ -964,7 +1109,7 @@ main > * + * {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: 0.5rem 0.75rem;
 }
 
 .news-title {
@@ -972,25 +1117,22 @@ main > * + * {
 }
 
 .news-card-head .app-icon {
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
 }
 
 .news-card-head h3 {
-  margin: 0;
   color: var(--text);
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 .news-card-head p {
-  margin: 0;
-  font-size: 12px;
+  font: var(--font-small);
 }
 
 .news-release .dl-changelog-body,
 .news-version > p,
 .news-repo > p {
-  margin: 0;
   color: var(--muted);
 }
 
@@ -1001,7 +1143,7 @@ main > * + * {
   flex-direction: column;
   gap: 0.5rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--versions-bg);
 }
 
 .news-version .dl-changelog-body {
@@ -1011,26 +1153,24 @@ main > * + * {
 
 .news-tag {
   padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--versions-bg);
   color: var(--accent);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-data);
 }
 
 .news-link {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-data);
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.news-side .news-panel p {
-  margin: 0;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .news-big {
   color: var(--text);
-  font: 600 32px/40px var(--font-head);
+  font: var(--font-display);
 }
 
 .news-stats {
@@ -1042,14 +1182,14 @@ main > * + * {
 .news-stats div {
   display: flex;
   flex-direction: column;
-  padding: 0.5rem;
+  padding: 0.5rem 0.75rem;
   border-radius: var(--radius-sm);
   background: var(--chip);
 }
 
 .news-stats strong {
   color: var(--text);
-  font: 600 18px/26px var(--font-head);
+  font: var(--font-title);
 }
 
 .news-stats .accent {
@@ -1058,7 +1198,7 @@ main > * + * {
 
 .news-stats span {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
+  font: var(--font-label);
 }
 
 /* Downloads & Updates (Stitch nova_suite_launcher_downloads_updates) */
@@ -1066,8 +1206,8 @@ main > * + * {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1.5rem;
-  padding: 1.5rem;
+  gap: 1rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
@@ -1077,19 +1217,19 @@ main > * + * {
 .dl-summary-icon {
   display: grid;
   place-items: center;
-  width: 3rem;
-  height: 3rem;
-  border-radius: var(--radius-md);
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-sm);
   background: var(--btn-update-bg);
   color: var(--btn-update-text);
 }
 
 .dl-summary-icon svg {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1100,7 +1240,7 @@ main > * + * {
 }
 
 .dl-summary-text p {
-  margin: 0.25rem 0 0;
+  margin-top: 0.125rem;
 }
 
 .dl-title-row {
@@ -1111,19 +1251,15 @@ main > * + * {
 }
 
 .dl-title-row h1 {
-  margin: 0;
-  font: 600 24px/32px var(--font-head);
-  letter-spacing: -0.01em;
+  font: var(--font-section);
 }
 
 .dl-chip {
-  padding: 0.25rem 0.5rem;
-  border-radius: 999px;
-  background: var(--card-hover);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-xs);
+  background: var(--versions-bg);
   color: var(--accent);
-  font: 500 11px/14px var(--font-mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: var(--font-label);
 }
 
 .dl-list {
@@ -1137,10 +1273,17 @@ main > * + * {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem 1rem;
-  padding: 1rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.dl-active strong,
+.dl-row strong {
+  color: var(--text);
+  font: var(--font-title);
 }
 
 .dl-progress {
@@ -1159,7 +1302,7 @@ main > * + * {
 .dl-eta {
   margin-left: auto;
   color: var(--muted);
-  font: 500 12px/16px var(--font-mono);
+  font: var(--font-data);
 }
 
 .dl-progress-foot {
@@ -1172,8 +1315,7 @@ main > * + * {
 
 .dl-platform {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
-  letter-spacing: 0.04em;
+  font: var(--font-label);
 }
 
 .dl-spark {
@@ -1195,8 +1337,7 @@ main > * + * {
 }
 
 .dl-cancel {
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2rem;
   padding: 0;
   background: var(--chip);
   color: var(--muted);
@@ -1208,24 +1349,22 @@ main > * + * {
 }
 
 .dl-changelog {
-  padding: 1rem;
+  padding: 0.75rem 1rem;
   border-radius: var(--radius-sm);
   background: var(--versions-bg);
   color: var(--muted);
 }
 
 .dl-changelog-head {
-  margin: 0 0 0.25rem;
+  margin-bottom: 0.25rem;
   color: var(--accent);
-  font: 500 11px/14px var(--font-mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: var(--font-label);
 }
 
 .dl-changelog p,
 .dl-changelog ul {
   margin: 0;
-  font-size: 12px;
+  font: var(--font-small);
 }
 
 .dl-changelog ul {
@@ -1234,19 +1373,24 @@ main > * + * {
   padding-left: 1.25rem;
 }
 
-/* The GitHub release text (NOV-109): long text scrolls, long words and URLs wrap. */
+/* The GitHub release text (NOV-109): long text scrolls, long words and URLs
+   wrap, and it can be selected and copied. */
 .dl-changelog-body {
   display: grid;
   gap: 0.5rem;
   max-height: 16rem;
   overflow-y: auto;
   overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
 }
 
 .dl-changelog-body h4 {
-  margin: 0.25rem 0 0;
+  margin-top: 0.25rem;
   color: var(--text);
-  font-size: 12px;
+  font: var(--font-label);
   font-weight: 600;
 }
 
@@ -1256,24 +1400,26 @@ main > * + * {
 }
 
 .dl-changelog-body code {
-  font: 11px/1.4 var(--font-mono);
+  font: var(--font-data);
+  font-weight: 400;
 }
 
 .dl-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .dl-card {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 1.5rem;
+  gap: 0.875rem;
+  padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--shadow);
+  transition: background-color 0.12s ease-out;
 }
 
 .dl-card:hover {
@@ -1282,7 +1428,8 @@ main > * + * {
 
 .dl-card .card-top {
   justify-content: flex-start;
-  gap: 1rem;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 .dl-card .short {
@@ -1304,7 +1451,7 @@ main > * + * {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 0.75rem;
   border-radius: var(--radius-sm);
   background: var(--versions-bg);
   color: var(--muted);
@@ -1319,7 +1466,8 @@ main > * + * {
 }
 
 .dl-auto {
-  padding: 0.5rem 1rem;
+  min-height: 2rem;
+  padding: 0 0.75rem;
   border-radius: var(--radius-sm);
   background: var(--chip);
   cursor: pointer;
@@ -1328,18 +1476,16 @@ main > * + * {
 .dl-size {
   flex: none;
   margin-left: auto;
-  padding: 0.25rem 0.5rem;
-  border-radius: 999px;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-xs);
   background: var(--versions-bg);
   color: var(--accent);
-  font: 500 11px/14px var(--font-mono);
-  letter-spacing: 0.04em;
+  font: var(--font-data);
 }
 
 .dl-ago {
   color: var(--muted);
-  font: 500 11px/14px var(--font-mono);
-  letter-spacing: 0.04em;
+  font: var(--font-label);
 }
 
 .dl-row-version {
@@ -1369,55 +1515,131 @@ main > * + * {
   min-width: 0;
 }
 
-/* Settings */
-.theme-choice {
+/* Settings: each panel is a fieldset whose legend reads as the panel's title
+   (floated, so it sits inside the panel instead of cutting its border). */
+.settings {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 44rem;
+}
+
+.settings .panel {
   display: flex;
-  gap: 1.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
 }
 
-.theme-choice legend {
-  padding: 0 0.25rem;
+.settings legend {
+  flex: 0 0 100%;
+  float: left;
+  padding: 0;
   color: var(--text);
+  font: var(--font-title);
 }
 
-.radio {
+.settings .panel p {
+  flex: 0 0 100%;
+  font: var(--font-small);
+}
+
+/* Theme: three options, one chosen, as one segmented control. */
+.theme-choice .radio {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  color: var(--text);
+  min-height: 2rem;
+  padding: 0 0.875rem;
+  border: 1px solid var(--btn-secondary-border);
+  border-radius: var(--radius-sm);
+  background: var(--btn-secondary-bg);
+  color: var(--btn-secondary-text);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.theme-choice .radio:hover {
+  background: color-mix(in srgb, var(--btn-secondary-bg) 90%, var(--text));
+}
+
+.theme-choice .radio:has(input:checked) {
+  border-color: transparent;
+  background: var(--nav-active-bg);
+  color: var(--nav-active-text);
+}
+
+.theme-choice .radio:has(input:focus-visible) {
+  outline: 2px solid var(--btn-primary-bg);
+  outline-offset: 2px;
 }
 
 .radio input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
   accent-color: var(--accent);
 }
 
-.update-choice legend {
-  padding: 0 0.25rem;
-  color: var(--text);
-}
-
+/* The auto-update switch, here and on Downloads & Updates: a track and a thumb. */
 .switch {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.625rem;
   color: var(--text);
+  cursor: pointer;
 }
 
 .switch input {
-  accent-color: var(--accent);
+  position: relative;
+  flex: none;
+  width: 2rem;
+  height: 1.125rem;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--outline);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease-out;
 }
 
+.switch input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  background: var(--card);
+  transition: transform 0.15s ease-out;
+}
+
+.switch input:checked {
+  background: var(--btn-primary-bg);
+}
+
+.switch input:checked::before {
+  background: var(--btn-primary-text);
+  transform: translateX(0.875rem);
+}
+
+/* The last line of a page: quiet text, not a panel. */
 .app-footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 1rem 1.5rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--sidebar);
-  color: var(--muted);
-  font-size: 12px;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  color: var(--outline);
+  font: var(--font-small);
+}
+
+.app-footer .mono {
+  color: var(--outline);
 }
 
 .toast {
@@ -1425,11 +1647,34 @@ main > * + * {
   right: 1.5rem;
   bottom: 1.5rem;
   max-width: 28rem;
-  padding: 0.5rem 1rem;
+  padding: 0.625rem 1rem;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card-hover);
   color: var(--text);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  animation: toast-in 0.16s ease-out;
+}
+
+.toast[hidden] {
+  display: none;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+
+/* Motion answers an action and nothing else; it is off when the OS asks. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 @media (max-width: 1100px) {
