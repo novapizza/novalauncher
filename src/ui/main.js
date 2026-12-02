@@ -21,7 +21,7 @@ import { createNewsFeed } from "./news.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 import { createSpeedTest, measureLineSpeed } from "./speedtest.js";
 import { createBadgeSync, drawOverlay } from "./badge.js";
-import { checkLauncherUpdate } from "./selfupdate.js";
+import { createLauncherUpdates, launcherUpdateNotice } from "./selfupdate.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -31,6 +31,7 @@ const search = document.getElementById("search");
 const toast = document.getElementById("toast");
 const updateCount = document.getElementById("update-count");
 const themeButtons = document.querySelectorAll(".theme-btn");
+const launcherNotice = document.getElementById("launcher-update");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "", newsFilter: "all" };
 const topbar = document.getElementById("topbar");
@@ -88,6 +89,10 @@ const iconBadge = createBadgeSync({
   onError: (error) => console.error("novalauncher: set_update_badge failed", error),
 });
 
+// The launcher's own update (NOV-161 backend, NOV-162 UI): Settings > Launcher
+// updates and the top bar notice. Nothing is asked of the shell before first paint.
+const launcherUpdates = createLauncherUpdates({ invoke, listen, log: console.error, onChange: () => render() });
+
 function openStorage() {
   try {
     localStorage.getItem("novalauncher.theme");
@@ -137,6 +142,7 @@ function render() {
     themeChoice,
     autoUpdate: readAutoUpdate(storage),
     lineSpeed: speedTest.state(),
+    launcherUpdate: launcherUpdates.state(),
   });
   if (focused) main.querySelector(focused)?.focus({ preventScroll: true });
   const updates = findUpdates(catalog.products, versions, installed).length;
@@ -148,6 +154,9 @@ function render() {
     else item.removeAttribute("aria-current");
   }
   markThemeChoice(themeChoice, themeButtons);
+  const notice = launcherUpdateNotice(launcherUpdates.state());
+  launcherNotice.textContent = notice ?? "";
+  launcherNotice.hidden = notice === null;
 }
 
 // Settings > Theme and the sidebar's theme buttons (NOV-159) set the same
@@ -239,6 +248,16 @@ document.addEventListener("click", (event) => {
     });
   }
   if (target.dataset.action === "changelog") return changelogs.toggle(target.dataset.slug);
+  // Launcher updates (Settings): the outcome comes back as state events; a
+  // refusal (such as while a Nova app installs) only as the rejection.
+  if (target.dataset.action === "launcher-check") return launcherUpdates.check();
+  if (target.dataset.action === "launcher-download" || target.dataset.action === "launcher-install") {
+    const install = target.dataset.action === "launcher-install";
+    return (install ? launcherUpdates.install() : launcherUpdates.download()).catch((error) => {
+      console.error(`novalauncher: launcher update ${install ? "install" : "download"} failed`, error);
+      showToast(String(error));
+    });
+  }
   if (target.dataset.action === "launch") {
     invoke("launch_product", { productId: target.dataset.slug }).catch((error) => {
       console.error("novalauncher: launch_product failed", error);
@@ -390,7 +409,7 @@ requestAnimationFrame(() =>
       speedTest.check();
       // Never awaited either: the launcher's own update check (NOV-161). The
       // shell sends its result as launcher-update events.
-      checkLauncherUpdate({ invoke, log: console.error });
+      launcherUpdates.start();
       Promise.all([
         detectSoon(),
         versionRefresher.refreshIfStale().catch((error) => {

@@ -718,8 +718,8 @@ It is **off by default**; the choice is saved in `localStorage`
 
 NovaLauncher can update itself (NOV-161). This is separate from
 "Auto-update" above, which updates the installed Nova apps with the install
-engine; that setting and the engine are not used here. This section covers
-the backend. The UI for it (banner, progress, Install button) is NOV-162.
+engine; that setting and the engine are not used here. The backend is
+NOV-161; the UI (see "In the app" below) is NOV-162.
 
 It uses Tauri's updater, `tauri-plugin-updater` 2.14.1, as NovaQuire does
 (NOV-160). The code is in `src-tauri/src/selfupdate/`.
@@ -728,8 +728,9 @@ It uses Tauri's updater, `tauri-plugin-updater` 2.14.1, as NovaQuire does
 
 - **When it checks.** Once per start, in idle time after first paint
   (`src/ui/selfupdate.js`, called from `main.js`). The check is never waited
-  for and never shows an error on screen. Its result is sent as an event.
-  The UI can also ask for a check at any time.
+  for, and a failed check shows no notice or message; its error is only
+  shown in Settings > Launcher updates. Its result is sent as an event.
+  **Check for updates** in Settings asks for a check at any time.
 - **Version comparison.** The running version (`version` in
   `tauri.conf.json`) is compared with the feed's `version` by semver. Only a
   higher version is an update. A pre-release is older than its release.
@@ -758,6 +759,36 @@ It uses Tauri's updater, `tauri-plugin-updater` 2.14.1, as NovaQuire does
   the update, so it can be tried again.
 - **Development builds** have no feed (see below). They report
   `unconfigured` and never check.
+
+### In the app
+
+- **Top bar notice.** A small blue tag at the right of the top bar, on every
+  page. It shows only while an update waits or runs: **Update available
+  v0.2.0**, **Downloading update 42%**, **Restart to update** or
+  **Installing update…**. It is hidden in the page until there is something
+  to show, so it never changes or delays first paint. Clicking it opens
+  Settings. It stays hidden when a check fails, so an offline start shows
+  nothing.
+- **Settings > Launcher updates.** The panel under Theme and Auto-update
+  shows the running version and the state:
+  - **Not checked yet**, **Checking…** (the button is busy), or
+    **NovaLauncher is up to date**.
+  - **Available:** the new version, its release notes from the feed (as
+    text, with the same safe subset as release notes elsewhere), and
+    **Install update**, which downloads and checks the package.
+  - **Downloading:** a progress bar with the percent and the size, or a
+    moving bar when the size is not known.
+  - **Ready:** **Restart to update** installs it and restarts NovaLauncher.
+  - **Installing:** a busy button until the launcher quits.
+  - **Error:** the reason, in red. **Check for updates** tries again; it
+    keeps an update already downloaded.
+  - **No feed** (development builds): says so, and the button is off.
+- **Check for updates** is in the same panel. It is off while a check,
+  download or install runs.
+- **When an action is refused** (for example **Restart to update** while a
+  Nova app installs), the reason shows as a short message at the bottom
+  right.
+- Both themes use their own colours for the notice and the panel.
 
 ### Commands and event (for the UI)
 
