@@ -59,6 +59,8 @@
           <input id="search" type="search" placeholder="Search apps" autocomplete="off" spellcheck="false" />
           <kbd class="search-key" id="search-key" aria-hidden="true">Ctrl K</kbd>
         </label>
+        <!-- The launcher's own update (NOV-162): main.js words and shows it; it opens Settings. -->
+        <button class="launcher-update-notice" id="launcher-update" type="button" data-view="settings" hidden></button>
       </header>
       <main id="main" tabindex="-1"></main>
     </div>

@@ -785,7 +785,52 @@ function renderNews({ snapshot, state = {}, news = {}, now = new Date() }) {
   );
 }
 
-function renderSettings({ themeChoice, autoUpdate = false }) {
+// The launcher's own update (NOV-162), from the shell's state payload
+// (src-tauri/src/selfupdate, README "Launcher self-update"); null until the
+// first state is read. Install update downloads with progress, then Restart
+// to update installs and restarts. Check for updates is offered unless a
+// check, download or install runs, or the build has no feed; after an error
+// it is the way to try again.
+const LAUNCHER_BUSY = new Set(["checking", "downloading", "installing"]);
+
+function launcherUpdatePanel(update) {
+  const state = update?.state ?? "idle";
+  const version = (v) => `<span class="mono">v${esc(v)}</span>`;
+  let status = `<p>Not checked yet.</p>`;
+  let action = "";
+  if (state === "unconfigured") status = `<p>This build of NovaLauncher has no update feed, so it cannot update itself.</p>`;
+  else if (state === "checking") status = "";
+  else if (state === "upToDate") status = `<p>NovaLauncher is up to date.</p>`;
+  else if (state === "available") {
+    status = `<p>Version ${version(update.version)} is available.</p>`;
+    if (update.notes?.trim()) status += `<div class="dl-changelog-body launcher-notes">${releaseBodyHtml(update.notes)}</div>`;
+    action = `<button class="btn btn-primary" type="button" data-action="launcher-download">${icon("download")}Install update</button>`;
+  } else if (state === "downloading") {
+    const known = Number.isInteger(update.percent);
+    const bytes = bytesText(update);
+    status =
+      `<progress class="install-progress" max="100"${known ? ` value="${update.percent}"` : ""} aria-label="${esc(`Downloading NovaLauncher v${update.version}`)}"></progress>` +
+      `<span class="install-status" role="status">Downloading ${version(update.version)}${known ? ` ${update.percent}%` : "…"}${bytes ? ` · ${bytes}` : ""}</span>`;
+  } else if (state === "ready") {
+    status = `<p>Version ${version(update.version)} is downloaded and checked. Restart NovaLauncher to finish the update.</p>`;
+    action = `<button class="btn btn-primary" type="button" data-action="launcher-install">${icon("rotate")}Restart to update</button>`;
+  } else if (state === "installing") {
+    status = `<p>Installing ${version(update.version)}… NovaLauncher restarts when it is done.</p>`;
+    action = busyButton({ style: "btn-primary" }, "Installing…");
+  } else if (state === "error") status = `<p class="install-status error" role="alert">${esc(update.message)}</p>`;
+
+  const check =
+    state === "checking"
+      ? `<button class="btn btn-secondary" type="button" data-action="launcher-check" disabled aria-busy="true"><span class="spinner" aria-hidden="true"></span>Checking…</button>`
+      : `<button class="btn btn-secondary" type="button" data-action="launcher-check"${state === "unconfigured" || LAUNCHER_BUSY.has(state) ? " disabled" : ""}>${icon("rotate")}Check for updates</button>`;
+  const current = update?.currentVersion ? ` ${version(update.currentVersion)}` : "";
+  return (
+    `<fieldset class="panel launcher-update"><legend>Launcher updates</legend>` +
+    `<p>NovaLauncher${current}</p>${status}${action}${check}</fieldset>`
+  );
+}
+
+function renderSettings({ themeChoice, autoUpdate = false, launcherUpdate = null }) {
   const option = (value, label) =>
     `<label class="radio"><input type="radio" name="theme" value="${value}"${themeChoice === value ? " checked" : ""}> ${label}</label>`;
   return (
@@ -794,7 +839,8 @@ function renderSettings({ themeChoice, autoUpdate = false }) {
     `<fieldset class="panel theme-choice"><legend>Theme</legend>${option("system", "Match system")}${option("light", "Light")}${option("dark", "Dark")}</fieldset>` +
     `<fieldset class="panel update-choice"><legend>Auto-update</legend>` +
     `<label class="switch"><input type="checkbox" role="switch" name="auto-update"${autoUpdate ? " checked" : ""}> Update installed apps automatically</label>` +
-    `<p class="muted">After the launcher checks for updates, out-of-date apps are updated in the background, with the same checks as the Update button.</p></fieldset></section>`
+    `<p class="muted">After the launcher checks for updates, out-of-date apps are updated in the background, with the same checks as the Update button.</p></fieldset>` +
+    `${launcherUpdatePanel(launcherUpdate)}</section>`
   );
 }
 
