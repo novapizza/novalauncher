@@ -2,7 +2,7 @@
 // bundled novasuite snapshot and cached versions are painted first, with no
 // network on that path; versions are refreshed only after first paint.
 import catalog from "./catalog.data.js";
-import { findUpdates, latestReleaseSlugs, renderView, timeAgo } from "./view.js";
+import { findUpdates, hasActiveInstall, latestReleaseSlugs, renderView, timeAgo } from "./view.js";
 import { applyThemeChoice, readThemeChoice } from "./theme.js";
 import {
   createVersionRefresher,
@@ -19,6 +19,7 @@ import { createInstaller, oneAtATime } from "./install.js";
 import { createChangelogs } from "./changelog.js";
 import { createNewsFeed } from "./news.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
+import { createSpeedTest, measureLineSpeed } from "./speedtest.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -42,11 +43,33 @@ let checkFailed = false;
 let verified = [];
 let releases = {};
 // Nothing is listened to or asked of the shell until Install is pressed.
-const installer = createInstaller({ invoke, listen, onChange: () => render(), onInstalled: () => detectLater() });
+// A download that starts cancels a running speed test, so the two never compete.
+// Once none is active, a speed test deferred by it runs (a no-op while cached).
+const installer = createInstaller({
+  invoke,
+  listen,
+  onChange: () => {
+    if (hasActiveInstall(installer.states())) speedTest.stop();
+    else speedTest.check();
+    render();
+  },
+  onInstalled: () => detectLater(),
+});
 // Release notes are read only when View Changelog is pressed or Home is shown.
 const changelogs = createChangelogs({ invoke, onChange: () => render() });
 // GitHub releases are read only when the News & Changelog page is shown.
 const news = createNewsFeed({ invoke, onChange: () => render() });
+// The idle Bandwidth figure (NOV-145): a Cloudflare speed test, cached for 10
+// minutes (SPEED_TEST_CACHE_MS). It is checked after first paint, when Downloads
+// & Updates is opened, and every minute while that page is shown; a check tests
+// again only once the cached figure has expired, and never during a download.
+const speedTest = createSpeedTest({
+  measure: ({ signal }) => measureLineSpeed({ fetch: (url, init) => fetch(url, init), signal }),
+  isOnline: () => navigator.onLine,
+  busy: () => hasActiveInstall(installer.states()),
+  onChange: () => render(),
+});
+const SPEED_CHECK_INTERVAL_MS = 60_000;
 
 function openStorage() {
   try {
@@ -95,6 +118,7 @@ function render() {
     releases,
     themeChoice: readThemeChoice(storage),
     autoUpdate: readAutoUpdate(storage),
+    lineSpeed: speedTest.state(),
   });
   if (focused) main.querySelector(focused)?.focus({ preventScroll: true });
   const updates = findUpdates(catalog.products, versions, installed).length;
@@ -135,6 +159,7 @@ function go(view) {
   if (view === "home") requestAnimationFrame(loadHomeNotes);
   // So is News & Changelog ("Loading releases…"); the GitHub releases are read after.
   if (view === "news") requestAnimationFrame(() => news.load(catalog.products));
+  if (view === "downloads") requestAnimationFrame(() => speedTest.check());
 }
 
 // The release notes Home shows depend on this OS and the release dates read
@@ -325,6 +350,8 @@ requestAnimationFrame(() =>
     invoke("first_paint").catch((error) => console.error("novalauncher: first_paint failed", error));
     const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 200));
     idle(() => {
+      // Never awaited: the speed test runs in the background, with a timeout.
+      speedTest.check();
       Promise.all([
         detectSoon(),
         versionRefresher.refreshIfStale().catch((error) => {
@@ -348,6 +375,9 @@ requestAnimationFrame(() =>
         el.textContent = `${el.dataset.agoLabel} ${timeAgo(new Date(el.dataset.ago), now)}`;
       }
     }, 30_000);
+    setInterval(() => {
+      if (!document.hidden && state.view === "downloads") speedTest.check();
+    }, SPEED_CHECK_INTERVAL_MS);
     const windowShown = createWindowShownHandler({ detect: detectSoon, versionRefresher });
     window.addEventListener("focus", windowShown);
     document.addEventListener("visibilitychange", () => {
