@@ -874,30 +874,24 @@ the repository:
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The password of that key |
 | `NOVALAUNCHER_UPDATER_PUBKEY` | The public half, compiled into the app (not secret, but kept with its pair) |
 | `NOVALAUNCHER_UPDATE_FEED_URL` | The feed URL compiled into the app |
-| R2 upload credentials | Uploading the packages and `latest.json` to the bucket |
+| `R2_RELEASES_*` | Uploading the packages and `latest.json` to the bucket |
 | Apple and Azure signing secrets | Code signing and notarization, as for NovaQuire |
+
+The full list, with every name, is in "Releasing the launcher" below.
 
 Make a key pair just for the launcher:
 `npx @tauri-apps/cli signer generate -w ~/.tauri/novalauncher.key`.
 Installed copies trust only the key they were built with, so a lost private
 key means those copies can no longer update.
 
-### Not done yet
+### Local builds
 
-The backend is done, but nothing can be released through it yet:
-
-- The launcher builds a plain executable, not an installer or `.app`
-  (`bundle.active` is `false`, see "Build scripts").
-- It has no code signing and no release workflow.
-- The updater can only install an NSIS (or MSI) installer on Windows and an
-  `.app.tar.gz` on macOS.
-
-So a release needs bundling with the Tauri CLI (`bundle.active: true`,
-NSIS and `app` targets, `createUpdaterArtifacts: true`), signing, and a CI
-release job that sets the variables above and runs `write-update-feed.mjs`.
-That is a separate task.
-
-Until then:
+Releases are built by the release workflow (NOV-168, see "Releasing the
+launcher"): it bundles with the Tauri CLI, signs, and publishes the feed.
+`tauri.conf.json` still has `bundle.active: false`, so `npm run build` and
+`npm start` make a plain executable, not an installer or `.app`. The updater
+can only install an NSIS (or MSI) installer on Windows and an `.app.tar.gz`
+on macOS. So for a local build:
 
 - On Windows, a build with a feed can check and download, but installing
   runs the NSIS installer of the release. It does not replace the bare exe
@@ -907,3 +901,127 @@ Until then:
   otherwise replace the whole folder the binary sits in.
 - The updater does not use the system proxy settings, the same as the
   install engine.
+
+## Releasing the launcher
+
+`.github/workflows/release.yml` (NOV-168) builds NovaLauncher for Windows
+and macOS, uploads the packages to Cloudflare R2, and then publishes the
+self-update feed `latest.json` next to them (format and location: "Launcher
+self-update" above).
+
+### How to cut a release
+
+1. Set the same new version in `src-tauri/tauri.conf.json` (`version`) and
+   `src-tauri/Cargo.toml` (`[package] version`), update `Cargo.lock` with a
+   build, and commit.
+2. Tag that commit and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+3. Watch **Actions > Release**. When it ends green, installed copies find
+   the update at their next check.
+
+To build and publish an existing tag again, run the workflow by hand
+(**Actions > Release > Run workflow**) and enter the tag.
+
+### What the workflow does
+
+1. **check**: stops the release before any build when
+   - the tag without its `v` is not the version in `tauri.conf.json` and
+     `Cargo.toml` (`node scripts/release.mjs version <tag>`). The feed takes
+     its version from the tag and the app reports `tauri.conf.json`'s, so
+     a difference would offer the same update on every check;
+   - a secret below is not set (each missing one is named);
+   - `NOVALAUNCHER_UPDATE_FEED_URL` is not `https://…/latest.json`.
+2. **build-windows** and **build-macos**, in parallel:
+   - Install the Tauri CLI (`cargo install tauri-cli --version 2.12.6`).
+   - Build with `cargo tauri build`, merging a release config over
+     `tauri.conf.json` (`node scripts/release.mjs build-config`): bundling
+     on, `createUpdaterArtifacts: true`, and the feed URL and public key in
+     `plugins.updater` for the bundler. The same two values are compiled
+     into the app. `tauri.conf.json` itself is not changed.
+   - Windows: the NSIS installer, signed with Azure Trusted Signing (as
+     NovaQuire), and its updater signature `.sig`.
+   - macOS: a universal `.app` signed with the Developer ID and notarized,
+     its updater package `.app.tar.gz` with `.sig`, and a `.dmg` for first
+     installs. The bundler names the updater package
+     `NovaLauncher.app.tar.gz`; the workflow renames it to
+     `NovaLauncher_<version>_universal.app.tar.gz`, as the feed expects.
+   - Upload the files to the root of the R2 bucket with
+     `Cache-Control: public, max-age=31536000, immutable` (the names carry
+     the version, so they never change).
+3. **publish-feed**, only after both builds uploaded: checks that both
+   packages are in the bucket, downloads their `.sig` files, writes
+   `latest.json` with `scripts/write-update-feed.mjs`, and uploads it last
+   with `Cache-Control: no-cache, must-revalidate`. If any build fails, the
+   feed is not changed and installed copies keep the previous release.
+
+The code in `scripts/release.mjs` is in `scripts/release-lib.js`, tested in
+`release-lib.test.js`.
+
+### Where the files land in R2
+
+Everything goes to the root of the bucket `R2_RELEASES_BUCKET`, through the
+S3-compatible endpoint `https://<R2_RELEASES_ACCOUNT_ID>.r2.cloudflarestorage.com`:
+
+| Key | What it is |
+|---|---|
+| `latest.json` | The self-update feed. Replaced by each release |
+| `NovaLauncher_<version>_x64-setup.exe` (and `.sig`) | Windows installer, and the update package for Windows |
+| `NovaLauncher_<version>_universal.app.tar.gz` (and `.sig`) | macOS update package |
+| `NovaLauncher_<version>_universal.dmg` | macOS installer for a first install |
+
+The packages are served from the folder of the feed URL: for
+`NOVALAUNCHER_UPDATE_FEED_URL=https://<public URL>/latest.json` the feed
+lists `https://<public URL>/NovaLauncher_<version>_…`. So the feed URL must
+be the bucket's public URL (r2.dev or a custom domain) at its root, followed
+by `/latest.json`.
+
+### Secrets to set
+
+Set these as repository secrets (**Settings > Secrets and variables >
+Actions**) in the novalauncher repository. None of them is in the
+repository. The workflow uses no GitHub variables.
+
+| Secret | Used for |
+|---|---|
+| `NOVALAUNCHER_UPDATE_FEED_URL` | `https://<bucket public URL>/latest.json`. Compiled into the app; the packages' URLs are made from it |
+| `NOVALAUNCHER_UPDATER_PUBKEY` | Public updater key (the `.pub` text of `tauri signer generate`). Compiled into the app |
+| `TAURI_SIGNING_PRIVATE_KEY` | Private updater key: signs the update packages (`.sig`) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Its password |
+| `R2_RELEASES_ACCOUNT_ID` | Cloudflare account id; the R2 endpoint is made from it |
+| `R2_RELEASES_BUCKET` | The launcher's R2 bucket |
+| `R2_RELEASES_ACCESS_KEY_ID` | R2 API token with write access to that bucket: access key id |
+| `R2_RELEASES_SECRET_ACCESS_KEY` | Its secret access key |
+| `CSC_LINK` | Developer ID Application certificate, `.p12` as base64 |
+| `CSC_KEY_PASSWORD` | Password of that `.p12` |
+| `APPLE_SIGNING_IDENTITY` | Signing identity, e.g. `Developer ID Application: <name> (<team id>)` |
+| `APPLE_ID` | Apple ID that notarizes |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password of that Apple ID |
+| `APPLE_TEAM_ID` | Apple team id |
+| `AZURE_TRUSTED_SIGNING_ENDPOINT` | Azure Trusted Signing endpoint |
+| `AZURE_CODE_SIGNING_ACCOUNT_NAME` | Trusted Signing account name |
+| `AZURE_CERT_PROFILE_NAME` | Certificate profile name |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Service principal allowed to sign |
+
+The names of the R2, Apple and Azure secrets are the ones NovaQuire's
+release workflow uses; the values must be the launcher's own (its own
+bucket and its own updater key pair, see "Secrets the release step needs").
+
+### Open points
+
+These were not settled by NOV-161, so the workflow takes the smallest choice
+that fits it:
+
+- **Bucket layout.** All files at the bucket root, like NovaQuire's bucket.
+  The feed URL must therefore be the bucket's public root plus
+  `/latest.json`; a feed under a sub-folder is not supported.
+- **Secrets setup.** Plain repository secrets, with no GitHub environment
+  (NovaQuire uses a `Production` environment).
+- **macOS `.dmg`.** Built and uploaded for first installs; nothing links to
+  it yet (the launcher is not on novasuite's download page).
+- **Signature files.** The bundler's `.sig` files are uploaded next to the
+  packages, named `<package>.sig`; the feed carries their text.
