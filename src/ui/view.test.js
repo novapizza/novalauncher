@@ -93,8 +93,8 @@ test("matches the search query against name, blurb and short text, ignoring case
 test("hides a group section with no matching apps", () => {
   const html = apps({ filter: "web" });
 
-  assert.doesNotMatch(html, /Developer tools/);
-  assert.match(html, /Everyday utilities/);
+  assert.doesNotMatch(html, /data-group="dev"/);
+  assert.match(html, /data-group="everyday"/);
 });
 
 test("shows an empty state when no app matches", () => {
@@ -125,7 +125,7 @@ test("lists the installed apps under the Installed filter", () => {
 test("shows an installed app as installed, with its version and no Install button", () => {
   const html = card(apps({}, { novapad: "1.6.18" }, { novapad: { version: "1.6.18", location: "" } }), "novapad");
 
-  assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
+  assert.match(html, /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v1\.6\.18</);
   assert.doesNotMatch(html, /Install</);
   assert.doesNotMatch(html, /data-action="install"/);
   assert.doesNotMatch(html, /No launch data/);
@@ -186,7 +186,7 @@ function installCard(install, installed = {}) {
 test("idle: offers an enabled Install button and no install status", () => {
   const html = installCard(null);
 
-  assert.match(html, /<button class="btn btn-secondary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</);
+  assert.match(html, /<button class="btn btn-primary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</);
   assert.doesNotMatch(html, /<button[^>]*data-action="install"[^>]*disabled/);
   assert.doesNotMatch(html, /class="install-/);
 });
@@ -196,7 +196,7 @@ test("progress: shows the download percent on a bar and disables the button", ()
 
   assert.match(html, /<progress class="install-progress" max="100" value="42"[^>]*><\/progress>/);
   assert.match(html, /class="install-status"[^>]*>Downloading 42%</);
-  assert.match(html, /<button[^>]*disabled[^>]*>Installing…</);
+  assert.match(html, /<button[^>]*disabled aria-busy="true"><span class="spinner" aria-hidden="true"><\/span>Installing…</);
   assert.doesNotMatch(html, /data-action="install"/);
 });
 
@@ -212,7 +212,7 @@ test("progress: shows an indeterminate bar while the percent is not known", () =
     assert.match(html, /<progress class="install-progress" max="100"[^>]*><\/progress>/, install.state);
     assert.doesNotMatch(html, /<progress[^>]*value=/, install.state);
     assert.match(html, new RegExp(`class="install-status"[^>]*>${label}<`), install.state);
-    assert.match(html, /<button[^>]*disabled[^>]*>Installing…</, install.state);
+    assert.match(html, /<button[^>]*disabled aria-busy="true"><span class="spinner" aria-hidden="true"><\/span>Installing…</, install.state);
   }
 });
 
@@ -228,7 +228,7 @@ test("error: shows the message as text and offers Retry", () => {
   const html = installCard({ state: "error", message: 'download failed: <b>"404"</b>' });
 
   assert.match(html, /class="install-status error" role="alert"[^>]*>Install failed: download failed: &lt;b&gt;&quot;404&quot;&lt;\/b&gt;</);
-  assert.match(html, /<button class="btn btn-secondary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry</);
+  assert.match(html, /<button class="btn btn-primary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry</);
   assert.doesNotMatch(html, /<progress/);
   assert.doesNotMatch(html, /<b>/);
 });
@@ -248,7 +248,7 @@ test("error: shortens a long message and keeps the whole text in its tooltip", (
 test("installed after success: shows the detected install with its version, and no button until detection ends", () => {
   const html = installCard({ state: "done" }, { novapad: { version: "1.6.18", location: "C:\\Apps\\NovaPad" } });
 
-  assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
+  assert.match(html, /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v1\.6\.18</);
   assert.match(html, /title="Installed in C:\\Apps\\NovaPad"/);
   assert.match(html, /class="install-status success" role="status">Installed</);
   assert.doesNotMatch(html, /<button|<progress/);
@@ -273,7 +273,7 @@ function installedCard({ latest, version = "1.6.18", install, launch = LAUNCH_ID
 test("installed and up to date: shows its version and a filled Launch button", () => {
   const html = installedCard({ latest: "1.6.18" });
 
-  assert.match(html, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</);
+  assert.match(html, /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v1\.6\.18</);
   assert.match(html, /<button class="btn btn-primary" type="button" data-action="launch" data-slug="novapad"><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch<\/button>/);
   assert.doesNotMatch(html, /data-action="(install|update)"/);
 });
@@ -281,8 +281,8 @@ test("installed and up to date: shows its version and a filled Launch button", (
 test("installed with a newer catalog version: shows Update with the new version and a filled Update button", () => {
   const html = installedCard({ latest: "1.7.0" });
 
-  assert.match(html, /class="status-pill update"[^>]*>Update · v1\.7\.0</);
-  assert.match(html, /class="status-pill update" title="Installed v1\.6\.18 in C:\\Apps\\NovaPad"/);
+  assert.match(html, /class="status-pill update">Update<\/span><\/div><span class="card-version mono new"[^>]*>v1\.7\.0</);
+  assert.match(html, /class="card-version mono new" title="Installed v1\.6\.18 in C:\\Apps\\NovaPad"/);
   assert.match(html, /<button class="btn btn-update" type="button" data-action="update" data-slug="novapad"><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update<\/button>/);
   assert.doesNotMatch(html, /data-action="(install|launch)"/);
   assert.doesNotMatch(html, /Installed · v/);
@@ -313,7 +313,7 @@ test("update in progress: shows the install engine's progress and disables the b
 
   assert.match(html, /<progress class="install-progress" max="100" value="42"[^>]*><\/progress>/);
   assert.match(html, /class="install-status"[^>]*>Downloading 42%</);
-  assert.match(html, /<button class="btn btn-ghost" type="button" disabled>Updating…<\/button>/);
+  assert.match(html, /<button class="btn btn-update" type="button" disabled aria-busy="true"><span class="spinner" aria-hidden="true"><\/span>Updating…<\/button>/);
   assert.doesNotMatch(html, /data-action=/);
 });
 
@@ -388,8 +388,8 @@ test("installed NovaProxy and NovaQuire: Launch on Windows and macOS with novasu
   ]) {
     for (const platform of ["windows", "mac"]) {
       const upToDate = catalogCard(slug, { latest: "1.6.18", platform });
-      assert.match(upToDate, new RegExp(`<h3>${name}</h3>`), slug);
-      assert.match(upToDate, /class="status-pill installed"[^>]*>Installed · v1\.6\.18</, `${slug} ${platform}`);
+      assert.match(upToDate, new RegExp(`<h3 title="${name}">${name}</h3>`), slug);
+      assert.match(upToDate, /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v1\.6\.18</, `${slug} ${platform}`);
       assert.match(
         upToDate,
         new RegExp(`<button class="btn btn-primary" type="button" data-action="launch" data-slug="${slug}"><svg class="icon" data-icon="play"[^>]*>.*?</svg>Launch</button>`),
@@ -407,17 +407,19 @@ test("installed NovaProxy and NovaQuire: Launch on Windows and macOS with novasu
   }
 });
 
-test("shows the cached latest version on the status pill", () => {
-  assert.match(card(apps({}, { novapad: "2.4.1" }), "novapad"), /Available · v2\.4\.1/);
-  assert.match(card(apps(), "nmtr"), />Available</);
+test("shows the cached latest version beside the icon, with no Available tag", () => {
+  // Not installed: Install already says it can be installed; the latest version is shown, none while unknown.
+  assert.match(card(apps({}, { novapad: "2.4.1" }), "novapad"), /<span class="card-version mono" title="Latest version">v2\.4\.1<\/span>/);
+  assert.doesNotMatch(card(apps(), "nmtr"), /status-pill|card-version|>Available</);
 });
 
-test("shows an unreleased app as in development, with no install action", () => {
+test("shows an unreleased app as coming soon, with Notify me and no install action", () => {
   const html = card(apps(), "cirrus");
 
-  assert.match(html, /In development/);
-  assert.match(html, /Soon/);
-  assert.match(html, /<button[^>]*disabled[^>]*>Coming soon</);
+  assert.match(html, /<span class="status-pill neutral">Coming soon<\/span>/);
+  // The Coming soon tag carries it; the catalog badge "Soon" would repeat it.
+  assert.doesNotMatch(html, /chip-badge/);
+  assert.match(html, /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify me<\/button>/);
   assert.doesNotMatch(html, /data-action="install"/);
 });
 
@@ -462,7 +464,7 @@ test("home shows suite stats and a quick launch with nothing installed", () => {
   assert.match(html, /Small tools\./);
   assert.match(html, /<strong>4<\/strong>\s*<span>apps<\/span>/);
   assert.match(html, /<strong>3<\/strong>\s*<span>ready to download<\/span>/);
-  assert.match(html, /Quick Launch/);
+  assert.match(html, /Quick launch/);
   assert.match(html, /No installed Nova apps were found on this computer\./);
 });
 

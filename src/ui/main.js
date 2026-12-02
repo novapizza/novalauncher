@@ -31,9 +31,12 @@ const toast = document.getElementById("toast");
 const updateCount = document.getElementById("update-count");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "", newsFilter: "all" };
+const topbar = document.getElementById("topbar");
 const platform = platformFromUserAgent(navigator.userAgent); // Launch needs this OS's launch id.
 let versions = loadVersionCache(storage);
 let installed = loadInstalledCache(storage);
+// Opening page: Home when at least one app is installed, otherwise All apps.
+if (Object.keys(installed).length > 0) state.view = "home";
 // The first lookup of installed apps and latest versions runs after first
 // paint; until it ends the Downloads & Updates page says it is checking.
 let checking = true;
@@ -240,6 +243,13 @@ document.addEventListener("click", (event) => {
   }
 });
 
+// The search bar's hairline shows only once the page has scrolled.
+main.addEventListener(
+  "scroll",
+  () => topbar.classList.toggle("scrolled", main.scrollTop > 0),
+  { passive: true },
+);
+
 search.addEventListener("input", () => {
   state.query = search.value;
   if (state.view !== "apps") state.view = "apps";
@@ -363,6 +373,7 @@ requestAnimationFrame(() =>
     invoke("first_paint").catch((error) => console.error("novalauncher: first_paint failed", error));
     const idle = window.requestIdleCallback ?? ((fn) => setTimeout(fn, 200));
     idle(() => {
+      loadHomeNotes(); // Home may be the opening page; its notes are read after it is painted.
       // Never awaited: the speed test runs in the background, with a timeout.
       speedTest.check();
       Promise.all([

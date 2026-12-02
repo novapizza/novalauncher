@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const css = readFileSync(new URL("./app.css", import.meta.url), "utf8");
 
@@ -18,25 +18,23 @@ function rule(selector) {
   );
 }
 
-test("card name stays on one line and is never clipped or ellipsised", () => {
-  const name = rule(".card-title h3");
-
-  assert.equal(name["white-space"], "nowrap");
-  assert.equal(name["text-overflow"], undefined);
-  assert.equal(name.overflow, undefined);
-  assert.equal(name.flex, "none");
+// DESIGN.md, Overflow: a name or tagline longer than its column ends in "…";
+// the whole text is in its title (view.test.js checks the title).
+test("card name and tagline stay on one line and end in an ellipsis when too long", () => {
+  for (const selector of [".card-title h3", ".blurb"]) {
+    const style = rule(selector);
+    assert.equal(style["white-space"], "nowrap", `${selector} never wraps`);
+    assert.equal(style.overflow, "hidden", `${selector} clips`);
+    assert.equal(style["text-overflow"], "ellipsis", `${selector} ends in an ellipsis`);
+  }
+  // The title column can shrink below its content, or the ellipsis never shows.
+  assert.equal(rule(".card-title")["min-width"], "0");
 });
 
-test("card tagline moves under the name when both do not fit on one line", () => {
-  assert.equal(rule(".card-title")["flex-wrap"], "wrap");
-});
-
-test("card tagline wraps instead of being cut off", () => {
-  const blurb = rule(".blurb");
-
-  assert.equal(blurb["white-space"], undefined);
-  assert.equal(blurb["text-overflow"], undefined);
-  assert.equal(blurb.overflow, undefined);
+test("card description is clamped to two lines and always reserves them", () => {
+  const short = rule(".short");
+  assert.equal(short["-webkit-line-clamp"], "2");
+  assert.equal(short["min-height"], "40px", "two 20px lines");
 });
 
 // Custom properties set by the theme block whose selector ends with `[data-theme="<theme>"]`.
@@ -79,7 +77,7 @@ test("install progress, success and error take their colours from both themes", 
   for (const [, , selector, body] of rules) {
     assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${selector.trim()} uses theme variables, not raw colours`);
     for (const [, name] of body.matchAll(/var\((--[\w-]+)\)/g)) {
-      if (name.startsWith("--radius")) continue;
+      if (name.startsWith("--radius") || name.startsWith("--font")) continue;
       for (const theme of ["dark", "light"]) assert.ok(themeVars(theme).includes(name), `${theme} theme sets ${name}`);
     }
   }
@@ -88,7 +86,7 @@ test("install progress, success and error take their colours from both themes", 
 test("auto-update switch takes its colours from both themes", () => {
   for (const selector of [".switch", ".switch input"]) {
     const values = Object.values(rule(selector)).join(" ");
-    const used = [...values.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]);
+    const used = [...values.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]).filter((n) => !/^--(radius|font)/.test(n));
 
     assert.ok(used.length >= 1, `${selector} sets its colour from a theme variable`);
     assert.doesNotMatch(values, /#[0-9a-f]{3,8}\b|rgba?\(/i, `${selector} uses theme variables, not raw colours`);
@@ -141,16 +139,15 @@ test("NOV-136: each theme paints its own Nova background, drawn in CSS with noth
   assert.notEqual(backgroundArt("dark"), backgroundArt("light"));
 });
 
-test("NOV-136: dark is novasuite's night sky and light is its paper with a dot grid", () => {
+test("NOV-136: dark is novasuite's night sky, quieter, and light is its paper with a dot grid", () => {
   const dark = backgroundArt("dark");
-  assert.match(dark, /radial-gradient\([^;]*#2b1f50[^;]*#120f1c[^;]*#07060b/, "violet glow fading to the deep void");
-  assert.match(dark, /rgba\(196, 181, 253, 0?\.\d+\)/, "lavender haze");
+  // The December 2026 review cut the glow to 55% so cards stay apart from it.
+  assert.match(dark, /radial-gradient\([^;]*rgba\(43, 31, 80, 0?\.55\)/, "violet glow at 55%");
   assert.match(dark, /rgba\(255, 255, 255, 0?\.\d+\) 0 1px, transparent 1\.5px\)[^,]*\/ \d+px \d+px/, "tiled stars");
 
   const light = backgroundArt("light");
   assert.match(light, /radial-gradient\(rgba\(28, 24, 48, 0?\.\d+\) 1px, transparent 1\.2px\) 0 0 \/ 26px 26px/, "dot grid");
   assert.match(light, /rgba\(255, 214, 140, 0?\.\d+\)/, "warm amber glow");
-  assert.match(light, /rgba\(124, 58, 237, 0?\.\d+\)/, "violet glow");
 });
 
 // WCAG 2 relative luminance and contrast ratio.
@@ -196,7 +193,7 @@ function backgroundExtremes(art) {
 test("NOV-136: text, eyebrows and icons stay readable (4.5:1) everywhere on both backgrounds", () => {
   for (const theme of ["dark", "light"]) {
     const extremes = backgroundExtremes(backgroundArt(theme));
-    for (const name of ["--text", "--muted", "--accent"]) {
+    for (const name of ["--text", "--text-2", "--muted", "--accent"]) {
       const fg = parseColour(themeValue(theme, name));
       const worst = Math.min(...extremes.map((bg) => contrast(fg, bg)));
       assert.ok(worst >= 4.5, `${theme}: ${name} reaches only ${worst.toFixed(2)}:1 on the background`);
@@ -217,4 +214,88 @@ test("NOV-136: cards, chips and the sidebar stay solid, so the background never 
 test("NOV-141: the Browse all apps button in an empty state sits on the middle of its text line", () => {
   assert.equal(rule(".btn").display, "inline-flex");
   assert.equal(rule(".empty-state .btn")["vertical-align"], "middle");
+});
+
+// ---- Added with the December 2026 design review (DESIGN.md, section 10) ----
+
+// The stylesheet with its two theme blocks taken out.
+function outsideThemes() {
+  return css.replace(/:root,\s*\[data-theme="dark"\]\s*\{[^}]*\}/, "").replace(/\[data-theme="light"\]\s*\{[^}]*\}/, "");
+}
+
+test("review: no raw colour anywhere outside the two theme blocks", () => {
+  const rest = outsideThemes().replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(rest, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+});
+
+test("review: no text is set in all caps", () => {
+  assert.doesNotMatch(css, /text-transform:\s*uppercase/i);
+});
+
+test("review: mono is used only by the Data role", () => {
+  // Comments and the @font-face declarations (which name the family) aside.
+  const rest = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@font-face\s*\{[^}]*\}/g, "");
+  assert.equal([...rest.matchAll(/var\(--font-mono\)/g)].length, 1, "--font-mono is read once");
+  assert.match(rest, /--font-data:[^;]*var\(--font-mono\);/, "and that once is the Data role");
+  assert.doesNotMatch(rest, /font-family:[^;]*(Mono|monospace)/i);
+});
+
+// Foreground and background pairs that carry text, by theme variable.
+const TEXT_PAIRS = [
+  ["--on-accent", "--accent", "primary button"],
+  ["--btn-secondary-text", "--btn-secondary-bg", "secondary button"],
+  ["--btn-update-text", "--btn-update-bg", "update button"],
+  ["--success-text", "--success-bg", "installed tag"],
+  ["--update-text", "--update-bg", "update tag"],
+  ["--warning-text", "--warning-bg", "warning tag"],
+  ["--danger-text", "--danger-bg", "error"],
+  ["--badge-text", "--badge-bg", "badge"],
+  ["--active-text", "--active-bg", "current nav item, pressed pill"],
+  ["--muted", "--card", "placeholder on the search field"],
+  ["--muted", "--chip", "muted text on an inset box"],
+  ["--muted", "--sidebar", "sidebar labels"],
+  ["--text-2", "--card", "descriptions"],
+  ["--danger-text", "--card", "error on a card"],
+  ["--update-text", "--card", "new version on a card"],
+];
+
+// Controls whose shape is the only cue: WCAG 1.4.11 asks 3:1. Pill and tag
+// outlines are not here: their text identifies them.
+const SHAPE_PAIRS = [
+  ["--accent", "--card", "focus ring"],
+  ["--accent", "--bg", "focus ring on the page"],
+  ["--muted", "--card", "switch track, off"],
+  ["--accent", "--card", "switch track, on"],
+];
+
+test("review: text on every button, tag and active state reaches 4.5:1, and control shapes 3:1, in both themes", () => {
+  for (const theme of ["dark", "light"]) {
+    const colour = (name) => parseColour(themeValue(theme, name));
+    for (const [fg, bg, what] of TEXT_PAIRS) {
+      const ratio = contrast(colour(fg), colour(bg));
+      assert.ok(ratio >= 4.5, `${theme}: ${what} (${fg} on ${bg}) is ${ratio.toFixed(2)}:1`);
+    }
+    for (const [fg, bg, what] of SHAPE_PAIRS) {
+      const ratio = contrast(colour(fg), colour(bg));
+      assert.ok(ratio >= 3, `${theme}: ${what} (${fg} on ${bg}) is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("review: each family ships latin, latin-ext and vietnamese subsets, read only when needed", () => {
+  const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  for (const family of ["Inter", "Space Grotesk", "JetBrains Mono"]) {
+    const own = faces.filter((f) => f.includes(`font-family: "${family}"`));
+    assert.equal(own.length, 3, `${family}: three subsets`);
+    const vietnamese = own.find((f) => /vietnamese\.woff2/.test(f));
+    assert.ok(vietnamese, `${family}: a vietnamese file`);
+    // U+1EA0-1EF9 holds the stacked Vietnamese letters (ạ, ế, ở, ữ, ...).
+    assert.match(vietnamese, /unicode-range:[^;]*U\+1EA0-1EF9/, `${family}: vietnamese range`);
+    for (const face of own) {
+      assert.match(face, /font-display:\s*swap/, `${family}: never blocks the first frame`);
+      const file = face.match(/url\("([^"]+)"\)/)[1];
+      assert.doesNotMatch(file, /^https?:/, `${family}: nothing from the network`);
+      assert.ok(existsSync(new URL(`./${file}`, import.meta.url)), `${family}: ${file} is bundled`);
+    }
+  }
 });

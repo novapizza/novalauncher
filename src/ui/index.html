@@ -14,33 +14,33 @@
       <div class="brand">
         <img class="brand-mark" src="novasuite-icon.svg" alt="" />
         <div>
-          <span class="brand-name">NOVA SUITE</span>
+          <span class="brand-name">Nova Suite</span>
           <span class="brand-tag">Small tools. Rising stars.</span>
         </div>
       </div>
       <nav class="nav" aria-label="Main">
-        <button class="nav-item" type="button" data-view="home">
-          <svg class="icon" data-icon="home" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10.5L12 4l8 6.5V19a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home
+        <button class="nav-item" type="button" data-view="home" data-label="Home">
+          <svg class="icon" data-icon="home" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10.5L12 4l8 6.5V19a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg><span class="nav-label">Home</span>
         </button>
-        <button class="nav-item" type="button" data-view="apps" aria-current="page">
-          <svg class="icon" data-icon="grid" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>All Apps
+        <button class="nav-item" type="button" data-view="apps" data-label="All apps" aria-current="page">
+          <svg class="icon" data-icon="grid" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span class="nav-label">All apps</span>
         </button>
-        <button class="nav-item" type="button" data-view="downloads">
-          <svg class="icon" data-icon="download" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>Downloads &amp; Updates
+        <button class="nav-item" type="button" data-view="downloads" data-label="Downloads &amp; updates">
+          <svg class="icon" data-icon="download" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span class="nav-label">Downloads &amp; updates</span>
           <span class="nav-badge" id="update-count" hidden></span>
         </button>
-        <button class="nav-item" type="button" data-view="news">
-          <svg class="icon" data-icon="news" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 12.5h8M8 16h5"/></svg>News &amp; Changelog
+        <button class="nav-item" type="button" data-view="news" data-label="News &amp; changelog">
+          <svg class="icon" data-icon="news" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 12.5h8M8 16h5"/></svg><span class="nav-label">News &amp; changelog</span>
         </button>
       </nav>
       <div class="nav nav-bottom">
-        <button class="nav-item" type="button" data-view="settings">
-          <svg class="icon" data-icon="sliders" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings
+        <button class="nav-item" type="button" data-view="settings" data-label="Settings">
+          <svg class="icon" data-icon="sliders" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="nav-label">Settings</span>
         </button>
       </div>
     </aside>
     <div class="content">
-      <header class="topbar">
+      <header class="topbar" id="topbar">
         <label class="search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zm4.7 11.2L20 20" /></svg>
           <span class="visually-hidden">Search apps</span>

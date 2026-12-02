@@ -1,16 +1,37 @@
-/* Tokens from the Stitch design systems in stitch_novasuite_app_launcher:
-   dark = obsidian_lavender/DESIGN.md, light = alabaster_lavender/DESIGN.md.
+/* Nova Suite launcher design system. DESIGN.md explains every token and rule
+   below; this file is its implementation.
 
-   The design's three families ship with the app (fonts/, SIL Open Font
-   License), so every computer shows the same type. They are read from the
-   app's own files, never the network; the system fallbacks show until they
-   are read (font-display: swap), so the first frame does not wait for them. */
+   Fonts: the three families ship with the app (fonts/, SIL Open Font
+   License) as variable WOFF2 in three subsets: latin, latin-ext and
+   vietnamese. Each subset is read from the app's own files, never the
+   network, and only when a character in its unicode-range is on screen. The
+   system fallbacks show until a file is read (font-display: swap), so the
+   first frame does not wait for them. */
 @font-face {
   font-family: "Inter";
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
   src: url("fonts/inter.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-vietnamese.woff2") format("woff2");
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
 }
 
 @font-face {
@@ -19,6 +40,25 @@
   font-weight: 300 700;
   font-display: swap;
   src: url("fonts/space-grotesk.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("fonts/space-grotesk-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("fonts/space-grotesk-vietnamese.woff2") format("woff2");
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
 }
 
 @font-face {
@@ -27,25 +67,44 @@
   font-weight: 100 800;
   font-display: swap;
   src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* The system, in one place. Rules below take their type, corners and colours
-   from these tokens and the theme blocks, not from literals.
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono-vietnamese.woff2") format("woff2");
+  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+
+/* The system, in one place. Rules take their type, corners, colours and
+   shadows from these tokens and the two theme blocks, never from literals.
 
    Type: three families, three jobs.
      --font-head  Space Grotesk: names and headings.
-     --font-body  Inter: everything a person wrote (labels, buttons, prose).
-     --font-mono  JetBrains Mono: values a machine produced (versions, sizes,
-                  speeds, times, URLs, code). Never for labels.
+     --font-body  Inter: everything a person wrote.
+     --font-mono  JetBrains Mono: values a machine produced. Only the Data
+                  role uses it.
    Roles (use as `font: var(--font-…)`):
-     display 32  the Home hero only      page    26  one h1 per page
-     section 20  h2 of a page section    title   16  card and panel names
-     lead    15  intro sentence          body    14  default text
-     small   12  secondary text          label   12  tags, pills, captions
-     data    12  machine values
+     display 32  big headings and figures  page    26  one h1 per page
+     section 20  h2 of a page section      title   16  card and panel names
+     lead    15  intro sentence            text    14  body, descriptions
+     small 12.5  taglines, platforms       label   12  tags, pills, counts
+     data    12  versions, sizes, times, URLs
 
-   Corners: xs = tags, sm = controls (buttons, inputs, nav), md = cards and
-   panels, lg = the hero, pill = filter pills, counters and switches. */
+   Corners: xs tags, sm controls, md cards and panels, lg feature surfaces,
+   pill filter pills, counters and switches. */
 :root {
   --font-head: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --font-body: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -56,7 +115,7 @@
   --font-title: 600 16px/24px var(--font-head);
   --font-lead: 400 15px/24px var(--font-body);
   --font-text: 400 14px/20px var(--font-body);
-  --font-small: 400 12px/18px var(--font-body);
+  --font-small: 400 12.5px/18px var(--font-body);
   --font-label: 500 12px/16px var(--font-body);
   --font-data: 500 12px/16px var(--font-mono);
   --radius-xs: 0.375rem;
@@ -67,90 +126,100 @@
   color-scheme: dark;
 }
 
+/* Dark. Cards are set apart by the --border hairline: against the violet
+   glow their fill alone is almost the same brightness. */
 :root,
 [data-theme="dark"] {
-  --bg: #141218;
-  --sidebar: #1c1b21;
-  --card: #201f25;
-  --card-hover: #2b292f;
-  --chip: #1c1b21;
-  --versions-bg: #1c1b21;
-  --border: transparent;
-  --text: #e6e1e9;
-  --muted: #cac4d1;
-  --outline: #938f9a;
-  --accent: #dfd5ff;
-  --nav-active-bg: #c4b5fd;
-  --nav-active-text: #514483;
-  --pill-active-bg: #c4b5fd;
-  --pill-active-text: #514483;
-  --btn-primary-bg: #c4b5fd;
-  --btn-primary-text: #07060b;
-  --btn-secondary-bg: #36343a;
-  --btn-secondary-text: #e6e1e9;
-  --btn-secondary-border: transparent;
-  --badge-bg: #d1bf60;
-  --badge-text: #594d00;
-  --warn: #eedb79;
-  --installed-bg: #1c1b21;
-  --installed-text: #dfd5ff;
-  --installed-border: transparent;
-  --update-bg: #37321a;
-  --update-text: #eedb79;
-  --update-border: transparent;
-  --btn-update-bg: #eedb79;
-  --btn-update-text: #07060b;
+  --bg: #100e14;
+  --sidebar: #16141b;
+  --card: #1e1c24;
+  --card-hover: #27242f;
+  --chip: #16141b;
+  --border: #37333f;
+  --border-strong: #4a4555;
+  --text: #f1edf6;
+  --text-2: #d6d0df;
+  --muted: #a9a3b6;
   --shadow: none;
-  /* novasuite's night sky (home hero): a violet glow fading into the deep void,
-     a faint lavender and cyan milky-way band and two tiles of dim stars. */
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px #4a4555;
+  --accent: #c4b5fd;
+  --on-accent: #1b1236;
+  --accent-hover: #d4c8fe;
+  --btn-secondary-bg: #2c2935;
+  --btn-secondary-text: #f1edf6;
+  --btn-secondary-border: #45404f;
+  --btn-secondary-hover: #36323f;
+  --active-bg: #2e2748;
+  --active-text: #e4dcff;
+  --success-text: #7ee2a8;
+  --success-bg: #11291e;
+  --success-line: #1e4a34;
+  --update-text: #8ccfff;
+  --update-bg: #0f2638;
+  --update-line: #1d4566;
+  --btn-update-bg: #8ccfff;
+  --btn-update-text: #071a2a;
+  --warning-text: #f5c86a;
+  --warning-bg: #33280f;
+  --warning-line: #5a4613;
+  --danger-text: #ff9c9c;
+  --danger-bg: #3a1719;
+  --danger-line: #5e2427;
+  --badge-text: #e4dcff;
+  --badge-bg: #2e2748;
+  --badge-line: #453a6e;
+  /* novasuite's night sky, quieter: one tile of dim stars and a violet glow
+     at 55% over the canvas. */
   --bg-art:
     radial-gradient(circle at 30% 40%, rgba(255, 255, 255, 0.08) 0 1px, transparent 1.5px) 0 0 / 173px 173px,
-    radial-gradient(circle at 70% 65%, rgba(255, 255, 255, 0.05) 0 1px, transparent 1.5px) 0 0 / 241px 241px,
-    linear-gradient(163deg, transparent 32%, rgba(196, 181, 253, 0.07) 46%, rgba(165, 243, 252, 0.04) 56%, transparent 70%),
-    radial-gradient(1200px 720px at 72% 30%, #2b1f50 0%, #120f1c 46%, #07060b 100%),
+    radial-gradient(1200px 720px at 72% 30%, rgba(43, 31, 80, 0.55), transparent 70%),
     var(--bg);
 }
 
 [data-theme="light"] {
   color-scheme: light;
   --bg: #f8f8fa;
-  --sidebar: #f8f8fa;
+  --sidebar: #f3f2f7;
   --card: #ffffff;
-  --card-hover: #f4f3f7;
+  --card-hover: #faf9fc;
   --chip: #f4f3f7;
-  /* Pending card version box and size: --chip equals --card-hover here, so they would vanish on hover. */
-  --versions-bg: #e9e7f0;
-  --border: #eae8f0;
+  --border: #e6e3ee;
+  --border-strong: #d5d1e0;
   --text: #111827;
-  --muted: #4b5563;
-  --outline: #6b7280;
+  --text-2: #374151;
+  /* 4.5:1 at every point of the background, on chips and on the sidebar. */
+  --muted: #5f6673;
+  --shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 1px 3px rgba(17, 24, 39, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(17, 24, 39, 0.16), 0 0 0 1px #e6e3ee;
   --accent: #7c3aed;
-  --nav-active-bg: #ede9fe;
-  --nav-active-text: #6d28d9;
-  --pill-active-bg: #111827;
-  --pill-active-text: #ffffff;
-  --btn-primary-bg: #7c3aed;
-  --btn-primary-text: #ffffff;
+  --on-accent: #ffffff;
+  --accent-hover: #6d28d9;
   --btn-secondary-bg: #ffffff;
   --btn-secondary-text: #111827;
   --btn-secondary-border: #d5d1e0;
-  --badge-bg: #ede9fe;
+  --btn-secondary-hover: #f4f3f7;
+  --active-bg: #ede9fe;
+  --active-text: #6d28d9;
+  --success-text: #047857;
+  --success-bg: #ecfdf5;
+  --success-line: #a7f3d0;
+  --update-text: #0369a1;
+  --update-bg: #eff8ff;
+  --update-line: #bae0fd;
+  --btn-update-bg: #0369a1;
+  --btn-update-text: #ffffff;
+  --warning-text: #b45309;
+  --warning-bg: #fffbeb;
+  --warning-line: #fde68a;
+  --danger-text: #b91c1c;
+  --danger-bg: #fef2f2;
+  --danger-line: #fecaca;
   --badge-text: #6d28d9;
-  --warn: #b45309;
-  --installed-bg: #ecfdf5;
-  --installed-text: #059669;
-  --installed-border: #a7f3d0;
-  --update-bg: #fffbeb;
-  --update-text: #b45309;
-  --update-border: #fde68a;
-  --btn-update-bg: #f59e0b;
-  --btn-update-text: #111827;
-  --shadow: 0 8px 30px -4px rgba(17, 24, 39, 0.04), 0 2px 6px -1px rgba(17, 24, 39, 0.02);
-  /* novasuite's daylight paper (home hero): its 26px dot grid and warm amber
-     glow, with a violet glow from the Stitch accent, on the alabaster canvas. */
+  --badge-bg: #f5f3ff;
+  --badge-line: #ddd6fe;
+  /* novasuite's daylight paper: its 26px dot grid and a faint amber glow. */
   --bg-art:
     radial-gradient(rgba(28, 24, 48, 0.035) 1px, transparent 1.2px) 0 0 / 26px 26px,
-    radial-gradient(900px 560px at 88% -10%, rgba(124, 58, 237, 0.035), transparent 70%),
     radial-gradient(760px 540px at 76% 100%, rgba(255, 214, 140, 0.15), transparent 70%),
     var(--bg);
 }
@@ -217,7 +286,7 @@ svg {
 
 /* One focus ring for every control, shown for the keyboard only. */
 :focus-visible {
-  outline: 2px solid var(--btn-primary-bg);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -226,8 +295,11 @@ svg {
 .nav-item,
 .filter-pill,
 .app-card,
+.home-launch,
+.dl-card,
 .radio,
-.search input {
+.search input,
+.topbar {
   transition:
     background-color 0.12s ease-out,
     border-color 0.12s ease-out,
@@ -235,7 +307,7 @@ svg {
     box-shadow 0.12s ease-out;
 }
 
-/* Button and navigation icons (icons.js): novasuite's lucide style, in the text colour. */
+/* Button and navigation icons (icons.js): lucide style, in the text colour. */
 .icon {
   fill: none;
   stroke: currentColor;
@@ -250,21 +322,18 @@ svg {
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* Machine values only: versions, sizes, speeds, times. */
+/* Data: values a machine produced. The only rule that sets mono. */
 .mono {
   font: var(--font-data);
 }
 
-/* Small human-written labels. */
-.eyebrow,
-.brand-tag,
+/* Label: small words a person wrote. */
 .status-pill,
 .chip,
 .count,
-.platforms,
-.no-launch,
 .filter-pill {
   font: var(--font-label);
 }
@@ -282,6 +351,7 @@ svg {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+  min-width: 0;
   padding: 1.25rem 0.75rem;
   background: var(--sidebar);
   border-right: 1px solid var(--border);
@@ -302,12 +372,13 @@ svg {
 .brand-name {
   display: block;
   font: var(--font-title);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 
 .brand-tag {
   display: block;
   color: var(--muted);
+  font: var(--font-small);
   white-space: nowrap;
 }
 
@@ -322,6 +393,7 @@ svg {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.625rem;
@@ -350,12 +422,12 @@ svg {
 }
 
 .nav-item[aria-current="page"] {
-  background: var(--nav-active-bg);
-  color: var(--nav-active-text);
+  background: var(--active-bg);
+  color: var(--active-text);
   font-weight: 600;
 }
 
-/* Number of updates available, on the Downloads & Updates item. */
+/* Number of updates available, on the Downloads & updates item. */
 .nav-badge {
   min-width: 1.25rem;
   margin-left: auto;
@@ -379,12 +451,18 @@ svg {
   height: 100vh;
 }
 
+/* No divider at rest; a hairline fades in once the page has scrolled
+   (main.js sets .scrolled). */
 .topbar {
   display: flex;
   align-items: center;
   height: 3.5rem;
-  padding: 0 2rem;
-  border-bottom: 1px solid var(--border);
+  padding: 0.75rem 2rem 0;
+  border-bottom: 1px solid transparent;
+}
+
+.topbar.scrolled {
+  border-bottom-color: var(--border);
 }
 
 .search {
@@ -407,13 +485,15 @@ svg {
   pointer-events: none;
 }
 
+/* Transparent border at rest, so focus does not shift the layout. */
 .search input {
   width: 100%;
   height: 2.25rem;
   padding: 0 3.75rem 0 2.25rem;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--chip);
+  background: var(--card);
+  box-shadow: var(--shadow);
   color: var(--text);
   font: inherit;
   outline: none;
@@ -421,7 +501,7 @@ svg {
 }
 
 .search input::placeholder {
-  color: var(--outline);
+  color: var(--muted);
 }
 
 .search input::-webkit-search-cancel-button {
@@ -429,13 +509,12 @@ svg {
 }
 
 .search input:hover {
-  background: var(--card-hover);
+  border-color: var(--border);
 }
 
 .search input:focus {
-  border-color: var(--btn-primary-bg);
-  background: var(--chip);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--btn-primary-bg) 25%, transparent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 /* The shortcut that focuses the search (main.js words it for this OS). */
@@ -443,11 +522,11 @@ svg {
   position: absolute;
   right: 0.5rem;
   top: 50%;
-  padding: 0.125rem 0.375rem;
+  padding: 0.0625rem 0.375rem;
   border-radius: var(--radius-xs);
-  background: var(--card-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--muted);
-  font: var(--font-data);
+  font: var(--font-label);
   transform: translateY(-50%);
   pointer-events: none;
 }
@@ -462,12 +541,17 @@ main {
   padding: 1.5rem 2rem 2rem;
   outline: none;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--outline) 45%, transparent) transparent;
+  scrollbar-color: var(--border-strong) transparent;
   scrollbar-gutter: stable;
 }
 
 main > * + * {
   margin-top: 2rem;
+}
+
+/* A page title kept for screen readers only takes no room. */
+main > .visually-hidden + * {
+  margin-top: 0;
 }
 
 /* Page header: one h1 and one sentence, the same on every page. */
@@ -485,29 +569,32 @@ main > * + * {
 
 .lead {
   margin-top: 0.25rem;
-  color: var(--muted);
+  color: var(--text-2);
   font: var(--font-lead);
-}
-
-/* A panel's caption (News & Changelog side panels). */
-.eyebrow {
-  display: block;
-  color: var(--muted);
 }
 
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.375rem;
+}
+
+/* Between the category pills and the platform pills. */
+.filter-sep {
+  width: 1px;
+  height: 1.25rem;
+  margin: 0 0.375rem;
+  background: var(--border-strong);
 }
 
 .filter-pill {
   min-height: 1.75rem;
   padding: 0 0.75rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: var(--chip);
-  color: var(--muted);
+  background: transparent;
+  color: var(--text-2);
   cursor: pointer;
 }
 
@@ -518,11 +605,11 @@ main > * + * {
 
 .filter-pill[aria-pressed="true"] {
   border-color: transparent;
-  background: var(--pill-active-bg);
-  color: var(--pill-active-text);
+  background: var(--active-bg);
+  color: var(--active-text);
 }
 
-/* Sections + cards */
+/* Sections */
 .section-head {
   display: flex;
   align-items: flex-end;
@@ -533,23 +620,61 @@ main > * + * {
 
 .section-head p {
   margin-top: 0.125rem;
+  color: var(--muted);
+  font: var(--font-small);
 }
 
-/* Tags: one shape and one type for every small fact about an app. */
-.status-pill,
-.chip,
 .count {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-xs);
-  background: var(--chip);
   color: var(--muted);
   white-space: nowrap;
 }
 
-.count {
-  border: 1px solid var(--border);
+/* Tags: one shape for every small fact about an app. The inset line keeps
+   every tag the same size, whatever its colours. */
+.status-pill,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
+/* Status: a tinted tag with a dot. Green is installed, blue is an update. */
+.status-pill.installed {
+  background: var(--success-bg);
+  color: var(--success-text);
+  box-shadow: inset 0 0 0 1px var(--success-line);
+}
+
+.status-pill.update {
+  background: var(--update-bg);
+  color: var(--update-text);
+  box-shadow: inset 0 0 0 1px var(--update-line);
+}
+
+.status-pill.installed::before,
+.status-pill.update::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.chip-badge {
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  box-shadow: inset 0 0 0 1px var(--badge-line);
+}
+
+/* App card (All apps): icon, name and tagline, then tags over the version,
+   centred on the icon; a two-line description; the progress block while
+   installing; platforms and the one action. */
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
@@ -560,6 +685,7 @@ main > * + * {
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
+  min-width: 0;
   padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -568,6 +694,7 @@ main > * + * {
 }
 
 .app-card:hover {
+  border-color: var(--border-strong);
   background: var(--card-hover);
 }
 
@@ -577,9 +704,9 @@ main > * + * {
 
 .card-top {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
 }
 
 .app-icon {
@@ -596,90 +723,94 @@ main > * + * {
   font: var(--font-title);
 }
 
-.pills {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.25rem;
-}
-
-.status-pill.available {
-  color: var(--accent);
-}
-
-/* Inset outline, so the pill keeps the size of the other status pills. */
-.status-pill.installed {
-  background: var(--installed-bg);
-  color: var(--installed-text);
-  box-shadow: inset 0 0 0 1px var(--installed-border);
-}
-
-/* A newer version is in the catalog; same inset outline as the installed pill. */
-.status-pill.update {
-  background: var(--update-bg);
-  color: var(--update-text);
-  box-shadow: inset 0 0 0 1px var(--update-border);
-}
-
-.chip-badge {
-  background: var(--badge-bg);
-  color: var(--badge-text);
-}
-
-.card-body {
-  flex: 1;
-  min-width: 0;
-}
-
 .card-title {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 0.5rem;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
 }
 
-/* The name never wraps, shrinks or clips; the tagline moves under it instead. */
+/* One line; a name longer than its column ends in "…", and the whole name is
+   in its title (tooltip). */
 .card-title h3 {
-  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .blurb {
-  color: var(--muted);
-  font: var(--font-label);
-}
-
-.short {
-  display: -webkit-box;
-  margin-top: 0.25rem;
   overflow: hidden;
   color: var(--muted);
+  font: var(--font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Tags over the version, as one block beside the icon. */
+.card-meta {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+
+.pills {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+.card-version {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.card-version.new {
+  color: var(--update-text);
+}
+
+/* Two lines, always reserved, so the footers of a row line up. */
+.short {
+  display: -webkit-box;
+  min-height: 40px;
+  overflow: hidden;
+  color: var(--text-2);
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 
-.card-foot {
+.card-progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 0.375rem;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
   gap: 0.5rem;
   min-height: 2rem;
+  margin-top: auto;
 }
 
-.platforms {
-  color: var(--outline);
-}
-
+.platforms,
 .no-launch {
-  color: var(--warn);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font: var(--font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.card-foot .btn {
+.card-foot .btn,
+.card-foot .install-status.success {
   margin-left: auto;
 }
 
-/* Install state (install.js): a bar on its own line, then the status and the button. */
+/* Install state (install.js): the bar, then the step and bytes. */
 .install-progress {
   flex-basis: 100%;
   height: 0.375rem;
@@ -713,30 +844,29 @@ main > * + * {
 }
 
 .install-status {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-2);
+  font: var(--font-label);
 }
 
 .install-status.success {
-  margin-left: auto;
   padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-sm);
-  background: var(--installed-bg);
-  color: var(--installed-text);
-  box-shadow: inset 0 0 0 1px var(--installed-border);
+  border-radius: var(--radius-xs);
+  background: var(--success-bg);
+  color: var(--success-text);
+  box-shadow: inset 0 0 0 1px var(--success-line);
 }
 
 .install-status.error {
   flex-basis: 100%;
-  color: var(--warn);
+  color: var(--danger-text);
+  font: var(--font-small);
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
 }
 
-/* Buttons: one height, one corner, three ranks. Primary is the one action a
-   surface is for (Launch, Update All); secondary is everything beside it;
-   update is the amber "a newer version is waiting". */
+/* Buttons: one height, one corner. Variant and state are separate: every
+   variant has every state. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -762,8 +892,12 @@ main > * + * {
 }
 
 .btn-primary {
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-text);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
 }
 
 .btn-secondary {
@@ -772,34 +906,72 @@ main > * + * {
   color: var(--btn-secondary-text);
 }
 
+.btn-secondary:hover {
+  background: var(--btn-secondary-hover);
+}
+
 .btn-update {
   background: var(--btn-update-bg);
   color: var(--btn-update-text);
-}
-
-/* Hover moves each rank a step toward the text colour: lighter on the dark
-   theme, darker on the light one. A button never changes rank on hover. */
-.btn-primary:hover {
-  background: color-mix(in srgb, var(--btn-primary-bg) 86%, var(--text));
-}
-
-.btn-secondary:hover {
-  background: color-mix(in srgb, var(--btn-secondary-bg) 90%, var(--text));
 }
 
 .btn-update:hover {
   background: color-mix(in srgb, var(--btn-update-bg) 86%, var(--text));
 }
 
+/* Low-priority text action inside a panel. */
 .btn-ghost {
   background: transparent;
-  border-color: var(--border);
-  color: var(--outline);
+  color: var(--accent);
 }
 
+.btn-ghost:hover {
+  background: var(--card-hover);
+}
+
+/* Disabled keeps its variant's colours, faded; not focusable. */
 .btn:disabled {
+  opacity: 0.45;
   cursor: default;
   transform: none;
+}
+
+.btn:disabled:hover {
+  filter: none;
+}
+
+.btn-primary:disabled:hover {
+  background: var(--accent);
+}
+
+.btn-secondary:disabled:hover {
+  background: var(--btn-secondary-bg);
+}
+
+.btn-update:disabled:hover {
+  background: var(--btn-update-bg);
+}
+
+/* Loading: a spinner in place of the icon, the label in its -ing form, at
+   full strength (it is busy, not unavailable). */
+.btn[aria-busy="true"] {
+  opacity: 1;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  margin: 2px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .empty-state,
@@ -808,53 +980,14 @@ main > * + * {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
-/* Home: what is installed comes first, then what is new. */
-.home-grid {
-  display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 0.75rem;
-}
-
-.hero {
-  padding: 2rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-  box-shadow: var(--shadow);
-}
-
-.hero h1 {
-  margin: 0.75rem 0 0.5rem;
-  font: var(--font-display);
-  letter-spacing: -0.02em;
-}
-
-.hero .lead {
-  max-width: 34rem;
-}
-
-.hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 1.25rem 0;
-}
-
-.hero-stats {
-  display: flex;
-  gap: 2rem;
-}
-
-.hero-stats strong {
-  font: var(--font-title);
-}
-
-.hero-stats span {
-  color: var(--muted);
-  font: var(--font-label);
+/* .btn is inline-flex with an icon first, so its own baseline is the icon's
+   bottom edge; centre it on the sentence instead (NOV-141). */
+.empty-state .btn {
+  margin-left: 0.5rem;
+  vertical-align: middle;
 }
 
 .panel h2 {
@@ -863,8 +996,70 @@ main > * + * {
   font: var(--font-title);
 }
 
-/* Home: What's New, Latest Release Notes and Nova Cirrus (NOV-113). Theme
-   variables only, so dark and light both apply. */
+/* Home: Quick launch first, then what is new, then the suite's band. */
+.home-launch {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.home-launch:hover {
+  border-color: var(--border-strong);
+  background: var(--card-hover);
+}
+
+.home-launch .card-top {
+  justify-content: space-between;
+}
+
+.home-launch h3 {
+  overflow: hidden;
+  margin-top: 0.25rem;
+  color: var(--text);
+  font: var(--font-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-launch p {
+  display: -webkit-box;
+  flex: 1;
+  min-height: 40px;
+  overflow: hidden;
+  color: var(--text-2);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.home-launch .btn {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.home-version {
+  color: var(--text-2);
+  font: var(--font-data);
+}
+
+.home-split {
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.home-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
 .home-news,
 .home-notes,
 .home-cirrus {
@@ -900,19 +1095,13 @@ main > * + * {
   font: var(--font-title);
 }
 
-.home-count,
-.home-version {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-xs);
-  background: var(--versions-bg);
+.home-count {
   color: var(--muted);
   font: var(--font-label);
 }
 
-.home-version {
+.home-release-top .home-version {
   margin-left: auto;
-  color: var(--accent);
-  font: var(--font-data);
 }
 
 .home-release,
@@ -926,6 +1115,7 @@ main > * + * {
 }
 
 .home-release p {
+  color: var(--text-2);
   font: var(--font-small);
 }
 
@@ -949,25 +1139,17 @@ main > * + * {
   margin-top: 0.5rem;
 }
 
-.home-split {
-  display: grid;
-  grid-template-columns: 7fr 5fr;
-  gap: 0.75rem;
-  align-items: start;
-}
-
 .home-cirrus .app-icon {
   width: 2rem;
   height: 2rem;
 }
 
-.home-soon {
+.home-cirrus p {
+  color: var(--text-2);
+}
+
+.home-cirrus-head .status-pill {
   margin-left: auto;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-xs);
-  background: var(--badge-bg);
-  color: var(--badge-text);
-  font: var(--font-label);
 }
 
 .home-cirrus-foot {
@@ -979,60 +1161,58 @@ main > * + * {
   font: var(--font-label);
 }
 
-/* Home: the hero's open-source figure and the Quick Launch tiles (NOV-126).
-   A tile is the launcher's main object: icon, name, version, Launch. */
-.hero-stats .home-open {
-  color: var(--warn);
-}
-
-.home-launch {
+/* The suite's band: a short closing row, not a banner. */
+.home-band {
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 1.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2rem;
+  padding: 1.25rem 1.5rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--card);
   box-shadow: var(--shadow);
-  transition: background-color 0.12s ease-out;
 }
 
-.home-launch:hover {
-  background: var(--card-hover);
+.home-band-text {
+  flex: 1 1 20rem;
+  min-width: 0;
 }
 
-.home-launch h3 {
+.home-band h2 {
+  font: var(--font-section);
+}
+
+.home-band p {
   margin-top: 0.25rem;
-  color: var(--text);
+  color: var(--text-2);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hero-stats {
+  display: flex;
+  gap: 1.5rem;
+}
+
+.hero-stats strong {
   font: var(--font-title);
 }
 
-.home-launch p {
-  display: -webkit-box;
-  flex: 1;
-  overflow: hidden;
-  font: var(--font-small);
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.hero-stats span {
+  color: var(--muted);
+  font: var(--font-label);
 }
 
-.home-launch .btn {
-  width: 100%;
-  margin-top: 0.5rem;
+.hero-stats .home-open {
+  color: var(--accent);
 }
 
-.home-status::before {
-  content: "";
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-right: 0.375rem;
-  border-radius: 50%;
-  background: var(--warn);
-}
-
-/* News & Changelog (NOV-116, Stitch nova_suite_launcher_news_changelog). Theme
-   variables only, so dark and light both apply. */
+/* News & changelog (NOV-116). Theme variables only, so dark and light both apply. */
 .news-head {
   display: flex;
   flex-wrap: wrap;
@@ -1049,6 +1229,7 @@ main > * + * {
 .news-head p {
   max-width: 36rem;
   margin-top: 0.25rem;
+  color: var(--text-2);
   font: var(--font-lead);
 }
 
@@ -1079,10 +1260,7 @@ main > * + * {
 
 .news-feature p {
   max-width: 40rem;
-}
-
-.news-feature .home-soon {
-  margin-left: 0;
+  color: var(--text-2);
 }
 
 .news-lead {
@@ -1121,19 +1299,21 @@ main > * + * {
   height: 2.5rem;
 }
 
-.news-card-head h3 {
+.news-card-head h3,
+.news-panel h3 {
   color: var(--text);
   font: var(--font-title);
 }
 
 .news-card-head p {
+  color: var(--muted);
   font: var(--font-small);
 }
 
 .news-release .dl-changelog-body,
 .news-version > p,
 .news-repo > p {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* One release in its app's card (NOV-139): releases follow each other,
@@ -1143,7 +1323,7 @@ main > * + * {
   flex-direction: column;
   gap: 0.5rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--versions-bg);
+  border-top: 1px solid var(--border);
 }
 
 .news-version .dl-changelog-body {
@@ -1152,10 +1332,7 @@ main > * + * {
 }
 
 .news-tag {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-xs);
-  background: var(--versions-bg);
-  color: var(--accent);
+  color: var(--text);
   font: var(--font-data);
 }
 
@@ -1166,6 +1343,10 @@ main > * + * {
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
+}
+
+.news-side .news-panel p {
+  color: var(--text-2);
 }
 
 .news-big {
@@ -1201,7 +1382,7 @@ main > * + * {
   font: var(--font-label);
 }
 
-/* Downloads & Updates (Stitch nova_suite_launcher_downloads_updates) */
+/* Downloads & updates (Stitch nova_suite_launcher_downloads_updates) */
 .dl-summary {
   display: flex;
   flex-wrap: wrap;
@@ -1220,8 +1401,9 @@ main > * + * {
   width: 2.5rem;
   height: 2.5rem;
   border-radius: var(--radius-sm);
-  background: var(--btn-update-bg);
-  color: var(--btn-update-text);
+  background: var(--update-bg);
+  box-shadow: inset 0 0 0 1px var(--update-line);
+  color: var(--update-text);
 }
 
 .dl-summary-icon svg {
@@ -1241,6 +1423,7 @@ main > * + * {
 
 .dl-summary-text p {
   margin-top: 0.125rem;
+  color: var(--text-2);
 }
 
 .dl-title-row {
@@ -1257,8 +1440,8 @@ main > * + * {
 .dl-chip {
   padding: 0.125rem 0.5rem;
   border-radius: var(--radius-xs);
-  background: var(--versions-bg);
-  color: var(--accent);
+  background: var(--active-bg);
+  color: var(--active-text);
   font: var(--font-label);
 }
 
@@ -1284,6 +1467,10 @@ main > * + * {
 .dl-row strong {
   color: var(--text);
   font: var(--font-title);
+}
+
+.dl-row .muted {
+  font: var(--font-small);
 }
 
 .dl-progress {
@@ -1315,7 +1502,7 @@ main > * + * {
 
 .dl-platform {
   color: var(--muted);
-  font: var(--font-label);
+  font: var(--font-small);
 }
 
 .dl-spark {
@@ -1339,25 +1526,27 @@ main > * + * {
 .dl-cancel {
   width: 2rem;
   padding: 0;
-  background: var(--chip);
+  border-color: var(--btn-secondary-border);
+  background: var(--btn-secondary-bg);
   color: var(--muted);
 }
 
 .dl-cancel:hover {
-  background: var(--update-bg);
-  color: var(--warn);
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .dl-changelog {
   padding: 0.75rem 1rem;
   border-radius: var(--radius-sm);
-  background: var(--versions-bg);
-  color: var(--muted);
+  background: var(--chip);
+  color: var(--text-2);
 }
 
 .dl-changelog-head {
   margin-bottom: 0.25rem;
-  color: var(--accent);
+  color: var(--text);
   font: var(--font-label);
 }
 
@@ -1419,46 +1608,46 @@ main > * + * {
   border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--shadow);
-  transition: background-color 0.12s ease-out;
 }
 
 .dl-card:hover {
+  border-color: var(--border-strong);
   background: var(--card-hover);
 }
 
-.dl-card .card-top {
-  justify-content: flex-start;
-  align-items: center;
-  gap: 0.75rem;
-}
-
 .dl-card .short {
-  margin: 0;
+  min-height: 0;
 }
 
 .dl-card .card-foot {
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.5rem;
-  margin-top: auto;
 }
 
-/* View Changelog sits beside Update, not pushed apart by .card-foot .btn. */
+/* View changelog sits beside Update, not pushed apart by .card-foot .btn. */
 .dl-card .card-foot .btn {
   margin-left: 0;
 }
 
+/* Installed version → new version: an inset box on the card (--chip differs
+   from --card and --card-hover in both themes). */
 .dl-versions {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-sm);
-  background: var(--versions-bg);
+  background: var(--chip);
   color: var(--muted);
 }
 
+.dl-versions .mono {
+  color: var(--text-2);
+}
+
 .dl-versions .dl-new {
-  color: var(--warn);
+  color: var(--update-text);
 }
 
 .dl-versions .dl-ago {
@@ -1475,11 +1664,7 @@ main > * + * {
 
 .dl-size {
   flex: none;
-  margin-left: auto;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-xs);
-  background: var(--versions-bg);
-  color: var(--accent);
+  color: var(--text-2);
   font: var(--font-data);
 }
 
@@ -1495,11 +1680,8 @@ main > * + * {
   gap: 0.125rem;
 }
 
-/* .btn is inline-flex with an icon first, so its own baseline is the icon's
-   bottom edge; centre it on the sentence instead (NOV-141). */
-.empty-state .btn {
-  margin-left: 0.5rem;
-  vertical-align: middle;
+.dl-row-version .mono {
+  color: var(--text-2);
 }
 
 .row-grid {
@@ -1542,6 +1724,7 @@ main > * + * {
 
 .settings .panel p {
   flex: 0 0 100%;
+  color: var(--muted);
   font: var(--font-small);
 }
 
@@ -1561,17 +1744,17 @@ main > * + * {
 }
 
 .theme-choice .radio:hover {
-  background: color-mix(in srgb, var(--btn-secondary-bg) 90%, var(--text));
+  background: var(--btn-secondary-hover);
 }
 
 .theme-choice .radio:has(input:checked) {
   border-color: transparent;
-  background: var(--nav-active-bg);
-  color: var(--nav-active-text);
+  background: var(--active-bg);
+  color: var(--active-text);
 }
 
 .theme-choice .radio:has(input:focus-visible) {
-  outline: 2px solid var(--btn-primary-bg);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1582,7 +1765,7 @@ main > * + * {
   accent-color: var(--accent);
 }
 
-/* The auto-update switch, here and on Downloads & Updates: a track and a thumb. */
+/* The auto-update switch, here and on Downloads & updates: a track and a thumb. */
 .switch {
   display: flex;
   align-items: center;
@@ -1597,8 +1780,8 @@ main > * + * {
   width: 2rem;
   height: 1.125rem;
   margin: 0;
-  border-radius: 999px;
-  background: var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--muted);
   appearance: none;
   -webkit-appearance: none;
   cursor: pointer;
@@ -1618,11 +1801,11 @@ main > * + * {
 }
 
 .switch input:checked {
-  background: var(--btn-primary-bg);
+  background: var(--accent);
 }
 
 .switch input:checked::before {
-  background: var(--btn-primary-text);
+  background: var(--on-accent);
   transform: translateX(0.875rem);
 }
 
@@ -1634,12 +1817,8 @@ main > * + * {
   gap: 0.5rem;
   padding-top: 1rem;
   border-top: 1px solid var(--border);
-  color: var(--outline);
+  color: var(--muted);
   font: var(--font-small);
-}
-
-.app-footer .mono {
-  color: var(--outline);
 }
 
 .toast {
@@ -1648,11 +1827,10 @@ main > * + * {
   bottom: 1.5rem;
   max-width: 28rem;
   padding: 0.625rem 1rem;
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--card-hover);
+  background: var(--card);
   color: var(--text);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-overlay);
   animation: toast-in 0.16s ease-out;
 }
 
@@ -1677,8 +1855,59 @@ main > * + * {
   }
 }
 
-@media (max-width: 1100px) {
-  .home-grid,
+/* 900 to 1099px: the sidebar becomes an icon rail with its labels in
+   tooltips, and Home and News go to one column. */
+@media (max-width: 1099px) {
+  body {
+    grid-template-columns: 4.5rem 1fr;
+  }
+
+  .sidebar {
+    padding: 1.25rem 0.75rem;
+  }
+
+  .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .brand > div,
+  .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .nav-badge {
+    position: absolute;
+    top: 0.125rem;
+    right: 0.125rem;
+    min-width: 1rem;
+    padding: 0 0.25rem;
+  }
+
+  .nav-item:hover::after {
+    content: attr(data-label);
+    position: absolute;
+    z-index: 10;
+    left: calc(100% + 0.5rem);
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-xs);
+    background: var(--card);
+    box-shadow: var(--shadow-overlay);
+    color: var(--text);
+    font: var(--font-label);
+    pointer-events: none;
+  }
+
   .home-split,
   .news-grid {
     grid-template-columns: 1fr;
