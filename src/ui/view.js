@@ -515,11 +515,27 @@ function activeRow(p, install, latest, platform) {
 }
 
 // "Bandwidth: 4.8 MB/s": the speeds the engine reports for the running downloads
-// added up (no speed test is run), or "Bandwidth: --" while none is known.
-function bandwidth(installs) {
+// added up. While none is known (nothing downloading, paused, first second), the
+// cached Cloudflare speed test from speedtest.js (NOV-145): "52.3 MB/s (speed
+// test)", "(speed test, stale)" after a failed re-test, "Testing…", "Offline" or
+// "Unavailable". "--" only when no speed test state is given.
+function bandwidth(installs, lineSpeed) {
   const speeds = installs.filter((i) => i.state === "downloading" && Number.isFinite(i.bytesPerSecond)).map((i) => i.bytesPerSecond);
-  return `Bandwidth: ${speeds.length ? speedText(speeds.reduce((a, b) => a + b, 0)) : "--"}`;
+  if (speeds.length) return `Bandwidth: ${speedText(speeds.reduce((a, b) => a + b, 0))}`;
+  return `Bandwidth: ${lineSpeedText(lineSpeed)}`;
 }
+
+function lineSpeedText(lineSpeed) {
+  if (!lineSpeed) return "--";
+  if (Number.isFinite(lineSpeed.bytesPerSecond)) {
+    return `${speedText(lineSpeed.bytesPerSecond)} (speed test${lineSpeed.status === "failed" ? ", stale" : ""})`;
+  }
+  if (lineSpeed.status === "failed") return lineSpeed.offline ? "Offline" : "Unavailable";
+  return "Testing…";
+}
+
+// Whether an install or update is running or paused: no speed test then (NOV-145).
+export const hasActiveInstall = (installs) => Object.values(installs).some(isInProgress);
 
 // View Changelog and, while open, the release notes from changelog.js.
 function changelogButton(slug, changelog) {
@@ -566,7 +582,8 @@ const autoUpdateSwitch = (on) =>
 // An update the engine has not started on yet ("starting") waits on its card as Queued,
 // and is listed under Active Downloads as Starting (NOV-123).
 // changelogs: View Changelog per slug, from changelog.js. platform: this OS, for the
-// active downloads' platform label.
+// active downloads' platform label. lineSpeed: the speed test's state (speedtest.js),
+// for the Bandwidth figure while no download reports a speed.
 function renderDownloads({
   snapshot,
   versions,
@@ -580,6 +597,7 @@ function renderDownloads({
   verified = [],
   releases = {},
   autoUpdate = false,
+  lineSpeed = null,
   now = new Date(),
 }) {
   const released = snapshot.products.filter(isReleased);
@@ -608,7 +626,7 @@ function renderDownloads({
 
   const activeRows = running.map((p) => activeRow(p, installs[p.slug], own(versions, p.slug), platform)).join("");
   const active =
-    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", bandwidth(running.map((p) => installs[p.slug])))}` +
+    `<section class="app-section" data-section="active">${sectionHead("01", "Downloads", "Active Downloads", bandwidth(running.map((p) => installs[p.slug]), lineSpeed))}` +
     (activeRows ? `<div class="dl-list">${activeRows}</div>` : `<div class="empty-state">Nothing is downloading.</div>`) +
     `</section>`;
 
