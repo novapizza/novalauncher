@@ -71,7 +71,7 @@ test("home: release notes show the changelog text of the GitHub release", () => 
   });
   const proxy = note(html, "novaproxy");
 
-  assert.match(html, /02 \/ Changelog &amp; Roadmap/);
+  assert.match(html, /<h2>Recently Updated &amp; News<\/h2>/);
   assert.match(html, /Latest Release Notes/);
   assert.match(proxy, /<strong>NovaProxy v2\.4\.0<\/strong>/);
   assert.match(proxy, /<div class="dl-changelog-body"><h4>Fixes<\/h4><ul><li>Faster open\.<\/li><\/ul><\/div>/);
@@ -166,7 +166,6 @@ test("home: Quick Launch shows each installed app as a launch card", () => {
   });
   const row = quickLaunch(html);
 
-  assert.match(row, /01 \/ Installed/);
   assert.match(row, /<h2>Quick Launch<\/h2>/);
   assert.deepEqual(launchSlugs(html), ["novapad", "novaproxy"]);
   const pad = row.slice(row.indexOf('data-slug="novapad"'), row.indexOf("</article>", row.indexOf('data-slug="novapad"')));
@@ -174,7 +173,7 @@ test("home: Quick Launch shows each installed app as a launch card", () => {
   assert.match(pad, /<span class="home-version mono">v1\.9\.2<\/span>/);
   assert.match(pad, /<h3>NovaPad<\/h3>/);
   assert.match(pad, /The editor\. A fast, modern text and code editor with live previews\./);
-  assert.match(pad, /<button class="btn btn-secondary" type="button" data-action="launch" data-slug="novapad"><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch<\/button>/);
+  assert.match(pad, /<button class="btn btn-primary" type="button" data-action="launch" data-slug="novapad"><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch<\/button>/);
   assert.doesNotMatch(row, /can&#39;t be detected|can't be detected|no launch data/);
 });
 

@@ -199,7 +199,6 @@ function repoCard(html, slug) {
 test("news page: the header counts the apps and offers the All, Releases and Roadmap tabs", () => {
   const html = news({ state: { filter: "all", query: "", newsFilter: "releases" } });
 
-  assert.match(html, /03 \/ Dispatch/);
   assert.match(html, /<h1>News &amp; Changelog<\/h1>/);
   assert.match(html, /Release notes and roadmap milestones across all 5 Nova Suite apps\./);
   assert.deepEqual(

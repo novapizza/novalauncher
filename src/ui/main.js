@@ -63,7 +63,22 @@ function openStorage() {
   }
 }
 
+// What identifies a control in the page, so it can be found again after the
+// page is redrawn.
+function controlSelector(el) {
+  if (!el || el === main || !main.contains(el)) return null;
+  const { action, slug, filter, newsFilter, nav } = el.dataset;
+  if (action) return `[data-action="${action}"]${slug ? `[data-slug="${slug}"]` : ""}`;
+  if (filter) return `[data-filter="${filter}"]`;
+  if (newsFilter) return `[data-news-filter="${newsFilter}"]`;
+  if (nav) return `[data-nav="${nav}"]`;
+  if (el.name) return `[name="${el.name}"]${el.type === "radio" ? `[value="${el.value}"]` : ""}`;
+  return null;
+}
+
 function render() {
+  // The page is redrawn whole; the keyboard's place in it is kept.
+  const focused = controlSelector(document.activeElement);
   main.innerHTML = renderView(state.view, {
     snapshot: catalog,
     state,
@@ -81,6 +96,7 @@ function render() {
     themeChoice: readThemeChoice(storage),
     autoUpdate: readAutoUpdate(storage),
   });
+  if (focused) main.querySelector(focused)?.focus({ preventScroll: true });
   const updates = findUpdates(catalog.products, versions, installed).length;
   updateCount.textContent = String(updates);
   updateCount.hidden = updates === 0;
@@ -98,10 +114,23 @@ function showToast(message) {
   toastTimer = setTimeout(() => (toast.hidden = true), 3000);
 }
 
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
 function go(view) {
+  const changed = state.view !== view;
   state.view = view;
   render();
   main.scrollTop = 0;
+  // The new page settles in; a redraw of the same page (render) never moves.
+  if (changed && !reducedMotion.matches && main.animate) {
+    main.animate(
+      [
+        { opacity: 0, transform: "translateY(6px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 160, easing: "ease-out" },
+    );
+  }
   // Home is painted first (release notes "Loading…"); its release notes are read after.
   if (view === "home") requestAnimationFrame(loadHomeNotes);
   // So is News & Changelog ("Loading releases…"); the GitHub releases are read after.
@@ -183,8 +212,25 @@ document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     search.focus();
+    search.select();
   }
 });
+
+// Search as a launcher: Enter launches the first result that can be launched,
+// Escape clears the search, and a second Escape leaves the field.
+search.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && state.query.trim()) {
+    main.querySelector('.app-card [data-action="launch"]')?.click();
+  } else if (event.key === "Escape" && search.value) {
+    search.value = "";
+    state.query = "";
+    render();
+  } else if (event.key === "Escape") {
+    search.blur();
+  }
+});
+
+if (platform === "mac") document.getElementById("search-key").textContent = "\u2318K";
 
 // Background updates (Settings > Auto-update): see createAutoUpdateTrigger for when.
 const autoUpdate = createAutoUpdateTrigger(() =>
