@@ -78,7 +78,19 @@ test("refuses a feed URL that is not <base URL>/latest.json", () => {
 
 test("gives the folder of the feed as the base URL the packages are served from", () => {
   assert.equal(feedBaseUrl(`${feedUrl}\n`), "https://updates.example.com");
-  assert.equal(feedBaseUrl("https://cdn.example.com/launcher/latest.json"), "https://cdn.example.com/launcher");
+});
+
+// The workflow uploads latest.json and the packages to the bucket root, so a
+// feed URL with any other path would be compiled into the app but never served.
+test("refuses a feed URL that is not at the root of its host", () => {
+  for (const url of [
+    "https://cdn.example.com/launcher/latest.json",
+    "https://cdn.example.com//latest.json",
+    "https://cdn.example.com/a/../latest.json",
+  ]) {
+    assert.throws(() => feedBaseUrl(url), /must be at the root of its host/, url);
+    assert.throws(() => releaseBuildConfig({ feedUrl: url, pubkey }), /must be at the root of its host/, url);
+  }
 });
 
 test("refuses to give a base URL for a feed URL that is missing, not https or not latest.json", () => {
