@@ -548,7 +548,7 @@ The **Downloads & Updates** item in the sidebar (NOV-095) shows, from the
 same catalog, installed-app lookup and install engine as the cards:
 
 - **Summary.** How many updates are available (also shown as a badge on the
-  sidebar item), how many installs or updates are running, and when the last
+  sidebar item and on the app icon, see "Update badge on the app icon"), how many installs or updates are running, and when the last
   check finished ("Last check failed" when detection or a manifest read
   failed). Until the first lookup of installed apps and latest
   versions after start has ended, it says "Checking for updates…" and shows
@@ -647,6 +647,31 @@ start.
 
 The new parts take their colours from the theme variables only, so they
 follow the dark and light theme like the rest of the page.
+
+## Update badge on the app icon
+
+The number of installed apps with a pending update, the same count as the
+Downloads & Updates badge in the sidebar, is also shown on the launcher's
+icon (NOV-149):
+
+- **Windows:** a red disc with the count on the launcher's taskbar button
+  (1 to 9, then "9+"). Windows has no text badge, so the webview draws the
+  disc (16 px times the display scale) and the shell sets it as the taskbar
+  overlay icon (`set_update_badge` in `src-tauri/src/main.rs`). Windows
+  ignores overlays when the taskbar is set to small buttons.
+- **macOS:** the count on the Dock icon (`badgeLabel` of the Dock tile).
+  Not yet run on a Mac.
+- **Zero** clears the badge on both.
+- **When.** Never before first paint: the first badge is set once the first
+  lookup of installed apps and latest versions after start has ended. From
+  then on it follows every change of the count (a check, an install or
+  update ending, auto-update), also while the window is hidden, and is set
+  again each time the window gets focus or becomes visible. A count already
+  shown is not sent again.
+- **Hidden in the tray.** On macOS the Dock icon stays, so the badge stays
+  visible. On Windows the overlay belongs to the window's taskbar button;
+  whether that button, and so the badge, shows while the window is hidden
+  in the tray has not been checked on screen yet.
 
 ## Auto-update
 

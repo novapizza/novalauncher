@@ -1,6 +1,7 @@
 // Release builds on Windows get no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod badge;
 mod install;
 mod launch;
 
@@ -367,6 +368,29 @@ fn first_paint(window: tauri::WebviewWindow) {
     }
 }
 
+/// Shows the pending-update count on the app icon (NOV-149):
+/// `invoke('set_update_badge', { count, icon, size })`. On Windows `icon` is
+/// the overlay the webview drew (`size` × `size` RGBA bytes, none at zero);
+/// on macOS the Dock draws the count itself. A count of 0 clears the badge.
+/// Rejects with a message when the picture is missing or the wrong size.
+#[tauri::command]
+fn set_update_badge(window: tauri::WebviewWindow, count: u32, icon: Option<Vec<u8>>, size: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    window
+        .set_overlay_icon(badge::overlay_image(count, icon, size)?)
+        .map_err(|error| format!("could not set the taskbar badge: {error}"))?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (icon, size); // The Dock draws the count itself.
+        window
+            .set_badge_label(badge::dock_label(count))
+            .map_err(|error| format!("could not set the Dock badge: {error}"))?;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (window, count, icon, size); // Not built for other systems.
+    Ok(())
+}
+
 const MAIN_WINDOW: &str = "main";
 
 /// Shows the hidden (or minimised) window again and brings it to the front.
@@ -464,6 +488,7 @@ fn main() {
             open_product_page,
             open_github,
             first_paint,
+            set_update_badge,
             installed_programs,
             install_product,
             cancel_install,
