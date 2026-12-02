@@ -1,8 +1,10 @@
+use std::path::{Path, PathBuf};
+
 use semver::Version;
 use serde_json::json;
 use tauri_plugin_updater::RemoteRelease;
 
-use super::{feed_settings, is_newer, plugin_config, Machine, Offer, State};
+use super::{feed_settings, is_newer, mac_bundle_of, plugin_config, Machine, Offer, State};
 
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -51,6 +53,29 @@ fn the_plugin_accepts_the_config_built_from_the_feed() {
     assert_eq!(config.endpoints[0].as_str(), "https://updates.example.com/latest.json");
     assert!(!config.dangerous_insecure_transport_protocol);
     assert!(!config.allow_downgrades);
+}
+
+// --- macOS: only an app bundle updates itself ---
+
+#[test]
+fn finds_the_app_bundle_a_mac_executable_runs_from() {
+    assert_eq!(
+        mac_bundle_of(Path::new("/Applications/NovaLauncher.app/Contents/MacOS/novalauncher")),
+        Some(PathBuf::from("/Applications/NovaLauncher.app"))
+    );
+}
+
+#[test]
+fn a_mac_executable_outside_an_app_bundle_has_none() {
+    for exe in [
+        "/Users/ana/novalauncher/src-tauri/target/release/novalauncher",
+        "/Applications/NovaLauncher.app/Contents/MacOS/tools/novalauncher",
+        "/Applications/NovaLauncher/Contents/MacOS/novalauncher",
+        "/Contents/MacOS/novalauncher",
+        "novalauncher",
+    ] {
+        assert_eq!(mac_bundle_of(Path::new(exe)), None, "{exe}");
+    }
 }
 
 // --- version comparison ---
