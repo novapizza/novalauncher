@@ -21,6 +21,7 @@ import { createNewsFeed } from "./news.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 import { createSpeedTest, measureLineSpeed } from "./speedtest.js";
 import { createBadgeSync, drawOverlay } from "./badge.js";
+import { checkLauncherUpdate } from "./selfupdate.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -376,6 +377,9 @@ requestAnimationFrame(() =>
       loadHomeNotes(); // Home may be the opening page; its notes are read after it is painted.
       // Never awaited: the speed test runs in the background, with a timeout.
       speedTest.check();
+      // Never awaited either: the launcher's own update check (NOV-161). The
+      // shell sends its result as launcher-update events.
+      checkLauncherUpdate({ invoke, log: console.error });
       Promise.all([
         detectSoon(),
         versionRefresher.refreshIfStale().catch((error) => {
