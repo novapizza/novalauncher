@@ -566,13 +566,29 @@ same catalog, installed-app lookup and install engine as the cards:
     time left ("~2s remaining", in minutes or hours when longer), worked out
     from the bytes left and the speed over the last second. No time left is
     shown while the speed or size is unknown;
-  - **Bandwidth** in the section head: the speeds of all running downloads
-    added up ("Bandwidth: 4.8 MB/s"). It shows "Bandwidth: --" while no
-    download has a speed yet: nothing is downloading, every download is
-    paused, or the first second of a download has not passed. The figure
-    comes only from the install engine's own download speed; the launcher
-    runs no speed test and contacts no third party for it (NOV-108, on the
-    advice of NOV-105), so it adds no traffic and nothing to first paint;
+  - **Bandwidth** in the section head always shows a measured figure or a
+    clear reason (NOV-145):
+    - during a download, the speeds of all running downloads added up, from
+      the install engine ("Bandwidth: 4.8 MB/s", NOV-108);
+    - otherwise (nothing downloading, every download paused, or the first
+      second of a download), the result of a connection speed test against
+      Cloudflare ("Bandwidth: 52.3 MB/s (speed test)"). The test downloads
+      from `speed.cloudflare.com/__down` in the webview for up to 5 seconds
+      (25 MB at most, 15-second timeout) and sends no results back. It
+      starts after first paint, never blocks it, and its result is kept for
+      10 minutes. It is checked again when Downloads & Updates is opened and
+      every minute while that page is shown; only once the 10 minutes have
+      passed does a check test again. Tests never overlap, none starts while
+      an install or update runs or is paused, and a download that starts
+      cancels a running test;
+    - "Bandwidth: Testing…" until the first test ends, or "Bandwidth: Waiting
+      for downloads" while an install or update keeps the first test from
+      running; it runs as soon as no install or update is active;
+    - when a test fails: "Bandwidth: Offline" when the system is offline,
+      "Bandwidth: Unavailable" when Cloudflare cannot be reached, answers with
+      an error or times out, or the last good figure as "(speed test,
+      stale)" when there is one. A failed test is tried again after a
+      minute;
   - the platform the download is for ("Windows" or "macOS", the OS the
     launcher runs on) and a speed graph of the last twelve speeds, drawn
     once two are known;
