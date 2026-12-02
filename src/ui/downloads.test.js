@@ -479,6 +479,61 @@ test("active downloads: the section head shows Bandwidth: -- when nothing is dow
   assert.match(html, /Nothing is downloading\./);
 });
 
+// NOV-145: with no live engine speed, the head shows the cached Cloudflare
+// speed test (speedtest.js), so it always has a figure or a clear reason.
+const head = (overrides) => section(page(overrides), "active").match(/<span class="count">([^<]*)<\/span>/)[1];
+const LINE_OK = { status: "ok", bytesPerSecond: 52_300_000, offline: false };
+
+test("NOV-145: idle, the head shows the speed-test figure, labelled as a speed test", () => {
+  const html = section(page({ lineSpeed: LINE_OK }), "active");
+
+  assert.match(html, /<span class="count">Bandwidth: 52\.3 MB\/s \(speed test\)<\/span>/);
+  assert.match(html, /Nothing is downloading\./);
+});
+
+test("NOV-145: while the first speed test runs, or before it starts, the head says Testing…", () => {
+  assert.equal(head({ lineSpeed: { status: "testing", bytesPerSecond: null, offline: false } }), "Bandwidth: Testing…");
+  assert.equal(head({ lineSpeed: { status: "pending", bytesPerSecond: null, offline: false } }), "Bandwidth: Testing…");
+});
+
+test("NOV-145: while a later speed test runs, the head keeps the last figure", () => {
+  assert.equal(head({ lineSpeed: { status: "testing", bytesPerSecond: 52_300_000, offline: false } }), "Bandwidth: 52.3 MB/s (speed test)");
+});
+
+test("NOV-145: a failed speed test shows Offline or Unavailable, never --", () => {
+  assert.equal(head({ lineSpeed: { status: "failed", bytesPerSecond: null, offline: true } }), "Bandwidth: Offline");
+  assert.equal(head({ lineSpeed: { status: "failed", bytesPerSecond: null, offline: false } }), "Bandwidth: Unavailable");
+});
+
+test("NOV-145: a failed re-test keeps the last good figure and says it is stale", () => {
+  assert.equal(
+    head({ lineSpeed: { status: "failed", bytesPerSecond: 52_300_000, offline: false } }),
+    "Bandwidth: 52.3 MB/s (speed test, stale)",
+  );
+});
+
+test("NOV-145: during a download the engine's live speed takes precedence over the speed test", () => {
+  const installs = { lumia: DOWNLOADING, novapad: { ...DOWNLOADING, bytesPerSecond: 1_400_000, update: true } };
+
+  assert.equal(head({ installs, lineSpeed: LINE_OK }), "Bandwidth: 4.8 MB/s");
+});
+
+test("NOV-145: a download with no live speed yet (first second, paused) shows the speed-test figure", () => {
+  assert.equal(head({ installs: { lumia: { ...DOWNLOADING, bytesPerSecond: null } }, lineSpeed: LINE_OK }), "Bandwidth: 52.3 MB/s (speed test)");
+  assert.equal(
+    head({ installs: { lumia: { ...DOWNLOADING, state: "paused", bytesPerSecond: null } }, lineSpeed: LINE_OK }),
+    "Bandwidth: 52.3 MB/s (speed test)",
+  );
+});
+
+test("NOV-145: hasActiveInstall is true only while an install or update runs or is paused", () => {
+  assert.equal(view.hasActiveInstall({}), false);
+  assert.equal(view.hasActiveInstall({ lumia: { state: "done" }, novapad: { state: "error" } }), false);
+  for (const state of ["starting", "downloading", "paused", "verifying", "installing"]) {
+    assert.equal(view.hasActiveInstall({ lumia: { state } }), true, state);
+  }
+});
+
 test("active downloads: shows the platform the download is for", () => {
   const installs = { lumia: DOWNLOADING };
 
