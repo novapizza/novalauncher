@@ -526,6 +526,13 @@ test("NOV-145: a download with no live speed yet (first second, paused) shows th
   );
 });
 
+test("NOV-145: with no speed-test figure yet, a paused or starting download says the test waits for downloads, not Testing…", () => {
+  const pending = { status: "pending", bytesPerSecond: null, offline: false };
+  for (const install of [{ ...DOWNLOADING, state: "paused", bytesPerSecond: null }, { ...DOWNLOADING, bytesPerSecond: null }, { state: "starting" }]) {
+    assert.equal(head({ installs: { lumia: install }, lineSpeed: pending }), "Bandwidth: Waiting for downloads", install.state);
+  }
+});
+
 test("NOV-145: hasActiveInstall is true only while an install or update runs or is paused", () => {
   assert.equal(view.hasActiveInstall({}), false);
   assert.equal(view.hasActiveInstall({ lumia: { state: "done" }, novapad: { state: "error" } }), false);
