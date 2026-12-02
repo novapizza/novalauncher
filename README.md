@@ -925,7 +925,12 @@ self-update" above).
    the update at their next check.
 
 To build and publish an existing tag again, run the workflow by hand
-(**Actions > Release > Run workflow**) and enter the tag.
+(**Actions > Release > Run workflow**) and enter the tag. This rebuilds the
+packages and replaces them, their `.sig` files and `latest.json` under the
+same names. A rebuild has new bytes and a new signature, so the packages
+are served with `Cache-Control: no-cache, must-revalidate` like the feed:
+a cache always checks with R2 before serving one, and a package never
+mismatches the signature in `latest.json`.
 
 ### What the workflow does
 
@@ -951,8 +956,9 @@ To build and publish an existing tag again, run the workflow by hand
      `NovaLauncher.app.tar.gz`; the workflow renames it to
      `NovaLauncher_<version>_universal.app.tar.gz`, as the feed expects.
    - Upload the files to the root of the R2 bucket with
-     `Cache-Control: public, max-age=31536000, immutable` (the names carry
-     the version, so they never change).
+     `Cache-Control: no-cache, must-revalidate`. They are not cached as
+     immutable, because publishing a tag again rebuilds them under the same
+     names (see below).
 3. **publish-feed**, only after both builds uploaded: checks that both
    packages are in the bucket, downloads their `.sig` files, writes
    `latest.json` with `scripts/write-update-feed.mjs`, and uploads it last

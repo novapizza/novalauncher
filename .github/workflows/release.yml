@@ -262,11 +262,13 @@ jobs:
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           R2_RELEASES_ACCOUNT_ID: ${{ secrets.R2_RELEASES_ACCOUNT_ID }}
           R2_RELEASES_BUCKET: ${{ secrets.R2_RELEASES_BUCKET }}
-        # Versioned file names, so they never change once uploaded.
+        # Not cached as immutable: publishing a tag again (manual run) rebuilds
+        # the package and its .sig under the same names. Caches revalidate
+        # instead, so the package always matches the signature in latest.json.
         run: |
           aws s3 cp dist/ "s3://$R2_RELEASES_BUCKET/" --recursive \
             --endpoint-url "https://$R2_RELEASES_ACCOUNT_ID.r2.cloudflarestorage.com" \
-            --cache-control "public, max-age=31536000, immutable" --no-progress
+            --cache-control "no-cache, must-revalidate" --no-progress
 
   build-macos:
     name: Build macOS (universal .app and .dmg)
@@ -367,10 +369,11 @@ jobs:
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           R2_RELEASES_ACCOUNT_ID: ${{ secrets.R2_RELEASES_ACCOUNT_ID }}
           R2_RELEASES_BUCKET: ${{ secrets.R2_RELEASES_BUCKET }}
+        # Revalidated, not immutable: see the Windows upload step.
         run: |
           aws s3 cp dist/ "s3://$R2_RELEASES_BUCKET/" --recursive \
             --endpoint-url "https://$R2_RELEASES_ACCOUNT_ID.r2.cloudflarestorage.com" \
-            --cache-control "public, max-age=31536000, immutable" --no-progress
+            --cache-control "no-cache, must-revalidate" --no-progress
 
   # Last, and only after both builds uploaded: the feed must never name a
   # package that is not in the bucket yet.
