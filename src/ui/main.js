@@ -44,11 +44,13 @@ let verified = [];
 let releases = {};
 // Nothing is listened to or asked of the shell until Install is pressed.
 // A download that starts cancels a running speed test, so the two never compete.
+// Once none is active, a speed test deferred by it runs (a no-op while cached).
 const installer = createInstaller({
   invoke,
   listen,
   onChange: () => {
     if (hasActiveInstall(installer.states())) speedTest.stop();
+    else speedTest.check();
     render();
   },
   onInstalled: () => detectLater(),

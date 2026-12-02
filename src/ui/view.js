@@ -522,15 +522,18 @@ function activeRow(p, install, latest, platform) {
 function bandwidth(installs, lineSpeed) {
   const speeds = installs.filter((i) => i.state === "downloading" && Number.isFinite(i.bytesPerSecond)).map((i) => i.bytesPerSecond);
   if (speeds.length) return `Bandwidth: ${speedText(speeds.reduce((a, b) => a + b, 0))}`;
-  return `Bandwidth: ${lineSpeedText(lineSpeed)}`;
+  return `Bandwidth: ${lineSpeedText(lineSpeed, installs.length > 0)}`;
 }
 
-function lineSpeedText(lineSpeed) {
+// downloading: an install or update is active, so no speed test is started
+// (or a running one was cancelled) until it ends.
+function lineSpeedText(lineSpeed, downloading) {
   if (!lineSpeed) return "--";
   if (Number.isFinite(lineSpeed.bytesPerSecond)) {
     return `${speedText(lineSpeed.bytesPerSecond)} (speed test${lineSpeed.status === "failed" ? ", stale" : ""})`;
   }
   if (lineSpeed.status === "failed") return lineSpeed.offline ? "Offline" : "Unavailable";
+  if (lineSpeed.status === "pending" && downloading) return "Waiting for downloads";
   return "Testing…";
 }
 

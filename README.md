@@ -581,7 +581,9 @@ same catalog, installed-app lookup and install engine as the cards:
       passed does a check test again. Tests never overlap, none starts while
       an install or update runs or is paused, and a download that starts
       cancels a running test;
-    - "Bandwidth: Testing…" until the first test ends;
+    - "Bandwidth: Testing…" until the first test ends, or "Bandwidth: Waiting
+      for downloads" while an install or update keeps the first test from
+      running; it runs as soon as no install or update is active;
     - when a test fails: "Bandwidth: Offline" when the system is offline,
       "Bandwidth: Unavailable" when Cloudflare cannot be reached, answers with
       an error or times out, or the last good figure as "(speed test,
