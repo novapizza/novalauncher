@@ -51,8 +51,10 @@ on Windows the WebView2 runtime.
 `npm run build` (a release `cargo build`), check that the artifact exists and
 print its full path. Each exits with code 1 and a message when it runs on the
 other OS, when the build fails or cannot start, or when no artifact is found.
-The artifact is a plain executable: no installer or `.app` bundle
-(`bundle.active` is `false` in `tauri.conf.json`), and it is not signed.
+The artifact is a plain executable, and it is not signed. `tauri.conf.json`
+turns bundling on, but only the Tauri CLI bundles: plain `cargo` never makes
+an installer or `.app` and needs no signing key. For the installer and the
+`.app`, see "Installer and app bundle" under "Launcher self-update".
 
 **Windows**
 
@@ -738,7 +740,10 @@ It uses Tauri's updater, `tauri-plugin-updater` 2.14.1, as NovaQuire does
   an update.
 - **Download.** Asked by the UI. The package is downloaded and its minisign
   signature is checked against the public key built into the app. A package
-  that fails the check is never installed. Progress is sent each time the
+  that fails the check is never installed: the plugin checks it again
+  before installing. `selfupdate/tests.rs` shows a changed package, one
+  signed with another key and a signature that is not minisign are all
+  refused, by both the install and the download. Progress is sent each time the
   whole percent changes, or every MiB when the size is not known. The
   download may take up to one hour, like the install engine's. The check
   may take 30 seconds.
@@ -869,7 +874,9 @@ When either is missing or blank (as in `npm start` and `npm run build`
 without them), the build has no feed and reports `unconfigured`. A feed URL
 that is not HTTPS turns updates off and prints why. With both set, the
 updater plugin is registered with them when the app starts.
-`tauri.conf.json` has no `plugins.updater` section.
+`tauri.conf.json` has no `plugins.updater` section. The bundler needs one,
+so a bundling build passes it with `--config` (see "Installer and app
+bundle").
 
 ### How the feed is produced
 
@@ -913,22 +920,78 @@ Make a key pair just for the launcher:
 Installed copies trust only the key they were built with, so a lost private
 key means those copies can no longer update.
 
+### Installer and app bundle
+
+The updater can only install an NSIS (or MSI) installer on Windows and an
+`.app.tar.gz` on macOS, so `tauri.conf.json` turns bundling on (NOV-177):
+`bundle.active: true`, the targets `nsis` (Windows) and `app` (macOS), and
+`createUpdaterArtifacts: true`. A Tauri CLI build then makes, next to the
+exe or `.app`:
+
+- **Windows:** `src-tauri/target/release/bundle/nsis/NovaLauncher_<version>_x64-setup.exe`,
+  which is also the update package, and its signature `….exe.sig`.
+- **macOS:** `src-tauri/target/release/bundle/macos/NovaLauncher.app`, its
+  update package `NovaLauncher.app.tar.gz` and the signature
+  `NovaLauncher.app.tar.gz.sig`.
+
+The `.sig` files are signed with `TAURI_SIGNING_PRIVATE_KEY` (and its
+password) from the environment. No key is in the repository.
+
+Only the Tauri CLI bundles. `npm start`, `npm run build` and the build
+scripts run plain `cargo`, so they still make a bare executable and need no
+key.
+
+To bundle, install the CLI version the release workflow uses
+(`cargo install tauri-cli --version 2.12.6 --locked`), write the bundler's
+updater settings to a file outside the repository, for example
+`updater.json`:
+
+```json
+{ "plugins": { "updater": { "endpoints": ["https://<base URL>/latest.json"], "pubkey": "<NOVALAUNCHER_UPDATER_PUBKEY>" } } }
+```
+
+then, with `NOVALAUNCHER_UPDATE_FEED_URL`, `NOVALAUNCHER_UPDATER_PUBKEY`,
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` set,
+run in `src-tauri`:
+
+```sh
+cargo tauri build --bundles nsis --config <path>/updater.json   # Windows
+cargo tauri build --bundles app --config <path>/updater.json    # macOS
+```
+
+The two feed values must be the same in the file and in the environment:
+the file is for the bundler, the environment is compiled into the app.
+The release workflow (NOV-168) writes this file with
+`node scripts/release.mjs build-config`.
+
+What a bundling build does without the signing key (checked with
+tauri-cli 2.12.6 on Windows):
+
+| Build | Result |
+|---|---|
+| `npm start`, `npm run build`, build scripts | Unchanged: a bare executable, no key needed |
+| `cargo tauri build` without `--config` | Builds the exe, then stops with `failed to get updater configuration: plugins > updater doesn't exist`. No installer |
+| With the updater file, without `TAURI_SIGNING_PRIVATE_KEY` | Makes the installer, then stops with `A public key has been found, but no private key. Make sure to set TAURI_SIGNING_PRIVATE_KEY environment variable.` No `.sig` |
+| With the updater file and `--no-sign` | Makes the installer and warns `Updater signing is skipped due to --no-sign flag.` No `.sig`, so it cannot be published |
+| With `--config '{"bundle":{"createUpdaterArtifacts":false}}'` | Makes the installer only. Needs no updater file and no key |
+
+A hand-made bundle is not code signed (Authenticode, Developer ID) or
+notarized; the release workflow does that.
+
 ### Not done yet
 
-The backend is done, but nothing can be released through it yet:
+- **Release workflow.** It is NOV-168 (PR #9), not merged into `main` yet.
+  Until it is, a release can be made only by hand: bundle on each OS as
+  above (on macOS add `--target universal-apple-darwin`, as the workflow
+  does; the bundle is then under `target/universal-apple-darwin/release/`),
+  rename the macOS package and its `.sig` to
+  `NovaLauncher_<version>_universal.app.tar.gz(.sig)` as the workflow does,
+  run `write-update-feed.mjs`, and upload as described in "How the feed is
+  produced".
+- **No release yet.** No feed bucket exists (see "Location"), so an install
+  has not been run from start to finish on Windows or macOS.
 
-- The launcher builds a plain executable, not an installer or `.app`
-  (`bundle.active` is `false`, see "Build scripts").
-- It has no code signing and no release workflow.
-- The updater can only install an NSIS (or MSI) installer on Windows and an
-  `.app.tar.gz` on macOS.
-
-So a release needs bundling with the Tauri CLI (`bundle.active: true`,
-NSIS and `app` targets, `createUpdaterArtifacts: true`), signing, and a CI
-release job that sets the variables above and runs `write-update-feed.mjs`.
-That is a separate task.
-
-Until then:
+For a bare executable (`npm start`, `npm run build`):
 
 - On Windows, a build with a feed can check and download, but installing
   runs the NSIS installer of the release. It does not replace the bare exe

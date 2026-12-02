@@ -163,6 +163,122 @@ fn a_feed_entry_without_a_signature_is_refused() {
     assert!(serde_json::from_value::<RemoteRelease>(feed).is_err());
 }
 
+// --- signature check on the install path (NOV-177) ---
+//
+// The install command hands the plugin's `Update` either the package it
+// downloaded (`install(bytes)`) or nothing (`download_and_install`, which
+// downloads it). These tests get a real `Update` from the plugin in a mock app
+// and check that a package that does not match the feed's signature is
+// refused. The key below is a test-only minisign key pair, made for these
+// tests the way `tauri signer` makes one; its private half was never saved.
+// Like PUBKEY above it is the base64 text the build gets, and the signatures
+// are the base64 `.sig` text latest.json carries.
+
+const SIGNED_PACKAGE: &[u8] = b"NovaLauncher 0.2.0 test package";
+const TEST_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYyMDg4ODAyQjQ1RkM0QzEKUldUQnhGKzBBb2dJOG8yZ0FYVFFaKzdOd0l0dXBlRWI4QVdQYXJkNjhnQ1JZTUZtZlh4NmZ0WHQK";
+/// SIGNED_PACKAGE signed with TEST_PUBKEY's private key, for version 0.2.0.
+const PACKAGE_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUQnhGKzBBb2dJOHNSVTFJS2RLSUhncG5rb1BWYWhmMzk5YW1wWVFEZW1WT1pVM2VNNEI4T1lOZHZKa202bWNnejgwSnBVcVVyTUY4VmwraE5YOE5UdHFZUVNkd1hEdGdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzY0NjY5NjAwCWZpbGU6Tm92YUxhdW5jaGVyXzAuMi4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjIuMApQZ0hOMVJ0TUVYZmVPT2hjakY5NG1SUzVZUk5CckFYM1J0ZVltMWwwSDdTWlpTL2JrdGxPNk91aEd4YTB1YWpkQjAvekRRU1gzQUpFR0Y3K1RpaFdDUT09Cg==";
+/// SIGNED_PACKAGE signed with another key, for version 0.2.0.
+const OTHER_KEY_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVScnhwaXFGamVybXFTdmZyQjBIZVJrSGpQNjcwOEhYUkRWcHZHVzdmVW02cU1PekhhQVg0QW5nQWFJbTVBTHIxMkNWZnJRbXF0cG5GaFZFOWJyTXFFK0txRFJMOTgvL2c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzY0NjY5NjAwCWZpbGU6Tm92YUxhdW5jaGVyXzAuMi4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjIuMApTNVNpVkpCT1BkU2swa3FYVFNWaFR0UGU1Yitwem9PTDM2RmZMeGZKUS8xdy9sOVo4QnVZbFZ6N3ZSakFiSmlTYitTRm1Mdk1uWUVjNDNyNDZmSTVBUT09Cg==";
+
+/// The plugin's update to 0.2.0 from a feed with `signature` and the package
+/// at `url`, in a mock app set up as main.rs sets up the real one. No request
+/// is made.
+fn update_from_feed(signature: &str, url: &str) -> tauri_plugin_updater::Update {
+    use tauri_plugin_updater::UpdaterExt;
+    let feed = feed_settings(Some("https://updates.example.com/latest.json"), Some(TEST_PUBKEY)).unwrap().unwrap();
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    context.config_mut().plugins.0.insert("updater".into(), plugin_config(&feed));
+    let app = tauri::test::mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+    let updater = app
+        .updater_builder()
+        .target("novalauncher-test")
+        .version_comparator(|current, release| is_newer(&current, &release.version))
+        .build()
+        .unwrap();
+    let release = json!({
+        "version": "0.2.0",
+        "platforms": { "novalauncher-test": { "url": url, "signature": signature } }
+    });
+    updater.restore_update(release).unwrap().expect("0.2.0 is an update")
+}
+
+const PACKAGE_URL: &str = "https://updates.example.com/NovaLauncher_0.2.0_x64-setup.exe";
+
+/// Installs `bytes` only after checking the plugin refuses them, so a test
+/// never starts a real install if the signature check ever let one through.
+fn refused_install(update: &tauri_plugin_updater::Update, bytes: &[u8]) -> tauri_plugin_updater::Error {
+    assert!(update.verify(bytes).is_err(), "the signature check accepted the package");
+    update.install(bytes).unwrap_err()
+}
+
+#[test]
+fn the_package_signed_with_the_built_in_key_passes_the_signature_check() {
+    // Shows the fixtures are a valid key and signature, so the refusals below
+    // come from the mismatch alone.
+    let update = update_from_feed(PACKAGE_SIGNATURE, PACKAGE_URL);
+    update.verify(SIGNED_PACKAGE).unwrap();
+}
+
+#[test]
+fn installing_a_package_that_does_not_match_its_signature_is_refused() {
+    let update = update_from_feed(PACKAGE_SIGNATURE, PACKAGE_URL);
+    let mut tampered = SIGNED_PACKAGE.to_vec();
+    tampered.extend_from_slice(b" with something added");
+    let error = refused_install(&update, &tampered);
+    assert!(matches!(error, tauri_plugin_updater::Error::Minisign(_)), "{error}");
+}
+
+#[test]
+fn installing_a_package_signed_with_another_key_is_refused() {
+    let update = update_from_feed(OTHER_KEY_SIGNATURE, PACKAGE_URL);
+    let error = refused_install(&update, SIGNED_PACKAGE);
+    assert!(matches!(error, tauri_plugin_updater::Error::Minisign(_)), "{error}");
+}
+
+#[test]
+fn installing_with_a_signature_that_is_not_minisign_is_refused() {
+    // base64 of "not a signature"
+    let update = update_from_feed("bm90IGEgc2lnbmF0dXJl", PACKAGE_URL);
+    let error = refused_install(&update, SIGNED_PACKAGE);
+    assert!(matches!(error, tauri_plugin_updater::Error::Minisign(_)), "{error}");
+}
+
+/// Serves `body` once over plain HTTP on a free local port and gives its URL.
+fn serve_once(body: &'static [u8]) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/NovaLauncher_0.2.0_x64-setup.exe", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let _ = stream.read(&mut request);
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(body).unwrap();
+    });
+    url
+}
+
+#[test]
+fn downloading_a_package_signed_with_another_key_is_refused() {
+    // The install path without a downloaded package (download_and_install)
+    // downloads with `download`, which checks the signature before anything
+    // is installed. Only `download` is called here, so nothing can install.
+    let mut update = update_from_feed(OTHER_KEY_SIGNATURE, &serve_once(SIGNED_PACKAGE));
+    update.no_proxy = true;
+    update.timeout = Some(std::time::Duration::from_secs(10));
+    let result = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}));
+    let error = result.unwrap_err();
+    assert!(matches!(error, tauri_plugin_updater::Error::Minisign(_)), "{error}");
+}
+
 // --- state machine ---
 
 #[derive(Clone, Debug, PartialEq)]

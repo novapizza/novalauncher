@@ -45,6 +45,12 @@ tauri-plugin-updater = { version = "=2.14.1", default-features = false, features
 # Compares the running version with the feed's (the plugin's own type).
 semver = "=1.0.28"
 
+[dev-dependencies]
+# Tests only: tauri::test's mock app, so the signature tests can get the
+# updater plugin's real Update (NOV-177). Same tauri version; only the
+# feature is added, and it does not reach the app build.
+tauri = { version = "=2.12.7", features = ["tray-icon", "test"] }
+
 [target.'cfg(windows)'.dependencies]
 # Reads the Uninstall registry keys to find installed Nova apps. Same version
 # the build already uses (through embed-resource), so nothing new is fetched.
