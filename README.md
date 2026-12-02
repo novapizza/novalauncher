@@ -210,7 +210,8 @@ Follows NOV-004 (recommendations 1, 2, 3, 8) and NOV-005:
 - **One window, one webview.** No UI framework, no web fonts, no background
   services, and no update check before first paint. Auto-update (off by
   default, see "Auto-update") only starts after the first lookup of installed
-  apps has finished.
+  apps has finished. The launcher's own update check (see "Launcher
+  self-update") starts in idle time after first paint and is never waited for.
 - **Warm open (NOV-004 rec. 4, option A).** Closing hides the window and the
   app stays resident. A second start is handed to the running app by
   `tauri-plugin-single-instance`, which shows the existing window, so WebView2
@@ -712,3 +713,197 @@ It is **off by default**; the choice is saved in `localStorage`
   keeps the app's version and offers **Retry**. An app whose update failed is not tried
   again automatically until the launcher restarts, and one failure does not
   stop the other apps' updates.
+
+## Launcher self-update
+
+NovaLauncher can update itself (NOV-161). This is separate from
+"Auto-update" above, which updates the installed Nova apps with the install
+engine; that setting and the engine are not used here. This section covers
+the backend. The UI for it (banner, progress, Install button) is NOV-162.
+
+It uses Tauri's updater, `tauri-plugin-updater` 2.14.1, as NovaQuire does
+(NOV-160). The code is in `src-tauri/src/selfupdate/`.
+
+### What happens
+
+- **When it checks.** Once per start, in idle time after first paint
+  (`src/ui/selfupdate.js`, called from `main.js`). The check is never waited
+  for and never shows an error on screen. Its result is sent as an event.
+  The UI can also ask for a check at any time.
+- **Version comparison.** The running version (`version` in
+  `tauri.conf.json`) is compared with the feed's `version` by semver. Only a
+  higher version is an update. A pre-release is older than its release.
+  Build metadata (`+…`) is ignored, so a rebuild of the same version is not
+  an update.
+- **Download.** Asked by the UI. The package is downloaded and its minisign
+  signature is checked against the public key built into the app. A package
+  that fails the check is never installed. Progress is sent each time the
+  whole percent changes, or every MiB when the size is not known. The
+  download may take up to one hour, like the install engine's. The check
+  may take 30 seconds.
+- **Install.** Asked by the UI. If the package is not downloaded yet, it is
+  downloaded and checked first.
+  - **Windows:** the plugin starts the NSIS installer in passive mode and
+    the launcher quits. The installer starts the new version.
+  - **macOS:** the plugin replaces the `.app` bundle in place, then the
+    launcher restarts into it. It asks for an admin password when the
+    bundle's folder needs one.
+  - **While a Nova app installs** (the install engine is running), the
+    install is refused with a message, because installing quits the
+    launcher.
+- **Offline or feed unreachable.** The check ends in the `error` state with
+  the reason. Nothing crashes, the UI is unchanged, and the next check
+  (manual, or at the next start) tries again. A failed check keeps an
+  update already found or downloaded. A failed download or install keeps
+  the update, so it can be tried again.
+- **Development builds** have no feed (see below). They report
+  `unconfigured` and never check.
+
+### Commands and event (for the UI)
+
+| Command | Result |
+|---|---|
+| `launcher_update_state` | The current state |
+| `check_launcher_update` | Checks the feed and resolves with the new state. Never rejects. A check asked while a check, download or install runs is not started; the current state is returned |
+| `download_launcher_update` | Downloads and checks the update found by the last check. Rejects with a message |
+| `install_launcher_update` | Installs it and restarts into the new version. Rejects with a message. On success it does not return |
+
+Each change of state is also sent as the `launcher-update` event. The state
+payload is `{ state, currentVersion, … }`:
+
+| `state` | Extra fields |
+|---|---|
+| `unconfigured` | none (this build has no feed) |
+| `idle` | none (not checked yet) |
+| `checking` | none |
+| `upToDate` | none |
+| `available` | `version`, `notes` (text or `null`) |
+| `downloading` | `version`, `percent` (0–100 or `null`), `downloadedBytes`, `totalBytes` (or `null`) |
+| `ready` | `version` (downloaded and checked) |
+| `installing` | `version` |
+| `error` | `message` |
+
+The webview gets no permission of the updater plugin. Everything goes
+through these four commands.
+
+### Feed location and format
+
+**Format.** `latest.json`, Tauri's static update format, the same shape as
+NovaQuire's feed:
+
+```json
+{
+  "version": "0.2.0",
+  "notes": "NovaLauncher 0.2.0",
+  "pub_date": "2026-12-02T10:00:00.000Z",
+  "platforms": {
+    "windows-x86_64": { "url": "https://<base>/NovaLauncher_0.2.0_x64-setup.exe", "signature": "<text of the .sig file>" },
+    "darwin-aarch64": { "url": "https://<base>/NovaLauncher_0.2.0_universal.app.tar.gz", "signature": "<…>" },
+    "darwin-x86_64": { "url": "https://<base>/NovaLauncher_0.2.0_universal.app.tar.gz", "signature": "<…>" }
+  }
+}
+```
+
+- Windows gets the NSIS installer. macOS gets one universal `.app.tar.gz`,
+  listed for both Mac architectures.
+- A platform without a package is left out. An app on that platform then
+  ends its check in `error` ("no package for this OS").
+- `src-tauri/src/selfupdate/tests.rs` checks that the plugin reads this
+  shape.
+
+**Location (decision).** The feed is served from its own public folder,
+`<base URL>/latest.json`, with the packages next to it. The recommended
+place is a new Cloudflare R2 bucket used only by the launcher, as each Nova
+app has its own bucket (NOV-160). Sharing NovaQuire's bucket would make the
+two apps overwrite each other's `latest.json`. The URL must be HTTPS: the
+app refuses any other feed URL.
+
+**Open question.** No bucket or URL exists yet. Which bucket, account and
+public URL (r2.dev or a custom domain) to use is for the owner to decide.
+The code does not depend on it: the URL is given at build time. Choose it
+before the first public release, because every installed copy keeps the URL
+it was built with.
+
+### Build-time settings
+
+The feed URL and the public key are not in the repository. A release build
+reads them from the environment when it is compiled:
+
+| Variable | Value |
+|---|---|
+| `NOVALAUNCHER_UPDATE_FEED_URL` | The full feed URL, `https://<base URL>/latest.json` |
+| `NOVALAUNCHER_UPDATER_PUBKEY` | The public key (the text of the `.pub` file `tauri signer generate` writes) |
+
+When either is missing or blank (as in `npm start` and `npm run build`
+without them), the build has no feed and reports `unconfigured`. A feed URL
+that is not HTTPS turns updates off and prints why. With both set, the
+updater plugin is registered with them when the app starts.
+`tauri.conf.json` has no `plugins.updater` section.
+
+### How the feed is produced
+
+`scripts/write-update-feed.mjs` writes `latest.json` for a release:
+
+```sh
+node scripts/write-update-feed.mjs --tag v0.2.0 --base-url https://<base URL> \
+  --windows <path>/NovaLauncher_0.2.0_x64-setup.exe \
+  --macos <path>/NovaLauncher_0.2.0_universal.app.tar.gz \
+  --notes "What changed" --out latest.json
+```
+
+- It reads each package's signature from the `.sig` file next to it.
+- The version is the tag without its `v`. It must be the same as `version`
+  in `tauri.conf.json` and `Cargo.toml` of that build.
+- Notes default to `NovaLauncher <version>`.
+- It exits with code 1 and a message for a tag that is not a version, a
+  base URL that is not HTTPS, a missing `.sig` file or signature, a file of
+  the wrong type or with an unsafe name, or no package at all
+  (`scripts/update-feed-lib.js`, tested in `update-feed-lib.test.js`).
+- Upload the packages first, then `latest.json` with
+  `Cache-Control: no-cache, must-revalidate`. That way the feed never
+  points at a file that is not there yet.
+
+### Secrets the release step needs
+
+These live in CI secrets (or the release machine's environment), never in
+the repository:
+
+| Secret | Used for |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | The bundler signs the packages and writes the `.sig` files. Private: never commit it |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The password of that key |
+| `NOVALAUNCHER_UPDATER_PUBKEY` | The public half, compiled into the app (not secret, but kept with its pair) |
+| `NOVALAUNCHER_UPDATE_FEED_URL` | The feed URL compiled into the app |
+| R2 upload credentials | Uploading the packages and `latest.json` to the bucket |
+| Apple and Azure signing secrets | Code signing and notarization, as for NovaQuire |
+
+Make a key pair just for the launcher:
+`npx @tauri-apps/cli signer generate -w ~/.tauri/novalauncher.key`.
+Installed copies trust only the key they were built with, so a lost private
+key means those copies can no longer update.
+
+### Not done yet
+
+The backend is done, but nothing can be released through it yet:
+
+- The launcher builds a plain executable, not an installer or `.app`
+  (`bundle.active` is `false`, see "Build scripts").
+- It has no code signing and no release workflow.
+- The updater can only install an NSIS (or MSI) installer on Windows and an
+  `.app.tar.gz` on macOS.
+
+So a release needs bundling with the Tauri CLI (`bundle.active: true`,
+NSIS and `app` targets, `createUpdaterArtifacts: true`), signing, and a CI
+release job that sets the variables above and runs `write-update-feed.mjs`.
+That is a separate task.
+
+Until then:
+
+- On Windows, a build with a feed can check and download, but installing
+  runs the NSIS installer of the release. It does not replace the bare exe
+  it was started from.
+- On macOS, a bare binary is not inside an `.app`, so its check ends in
+  `error` and nothing is installed. This is on purpose: the updater would
+  otherwise replace the whole folder the binary sits in.
+- The updater does not use the system proxy settings, the same as the
+  install engine.

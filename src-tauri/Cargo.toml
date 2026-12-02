@@ -36,6 +36,14 @@ sha2 = "=0.10.9"
 base64 = "=0.23.1"
 # A new, user-only temp folder per install that is removed in every outcome.
 tempfile = "=3.27.0"
+# Launcher self-update (NOV-161): reads the signed latest.json feed, checks
+# the minisign signature of the package and installs it (NSIS on Windows,
+# .app.tar.gz on macOS). Same version as NovaQuire (NOV-160). Without the
+# default features: native-tls keeps the OS TLS stack the install engine uses,
+# and the feed lists a plain NSIS .exe, so the zip support is not needed.
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls"] }
+# Compares the running version with the feed's (the plugin's own type).
+semver = "=1.0.28"
 
 [target.'cfg(windows)'.dependencies]
 # Reads the Uninstall registry keys to find installed Nova apps. Same version

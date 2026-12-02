@@ -4,6 +4,7 @@
 mod badge;
 mod install;
 mod launch;
+mod selfupdate;
 
 const PRODUCT_PAGE_BASE: &str = "https://novasuite.coding4pizza.com/";
 
@@ -481,12 +482,27 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    // Launcher self-update (NOV-161): only a build given a feed at build time
+    // gets the updater plugin, which refuses to start without its config.
+    let feed = selfupdate::built_in_feed().unwrap_or_else(|error| {
+        eprintln!("novalauncher: launcher updates are off: {error}");
+        None
+    });
+    if let Some(feed) = &feed {
+        context.config_mut().plugins.0.insert("updater".into(), selfupdate::plugin_config(feed));
+    }
+    let mut builder = tauri::Builder::default()
         // Registered first, as the plugin asks: a second start hands over to
         // the running app, which shows its window, then exits.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app)
-        }))
+        }));
+    if feed.is_some() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
+        .manage(selfupdate::SelfUpdate::new(feed.is_some()))
         .setup(|app| Ok(build_tray(app)?))
         // Closing hides the window; the app stays resident for a warm open.
         .on_window_event(|window, event| {
@@ -509,9 +525,13 @@ fn main() {
             resume_install,
             release_notes,
             github_releases,
-            launch_product
+            launch_product,
+            selfupdate::launcher_update_state,
+            selfupdate::check_launcher_update,
+            selfupdate::download_launcher_update,
+            selfupdate::install_launcher_update
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("novalauncher failed to start");
 }
 
