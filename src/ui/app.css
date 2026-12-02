@@ -1349,8 +1349,11 @@ main > * + * {
   gap: 0.125rem;
 }
 
+/* .btn is inline-flex with an icon first, so its own baseline is the icon's
+   bottom edge; centre it on the sentence instead (NOV-141). */
 .empty-state .btn {
   margin-left: 0.5rem;
+  vertical-align: middle;
 }
 
 .row-grid {
