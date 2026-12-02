@@ -1107,8 +1107,12 @@ by `/latest.json`. The check job refuses any other path, such as
 
 ### Secrets to set
 
-Set these as repository secrets (**Settings > Secrets and variables >
-Actions**) in the novalauncher repository. None of them is in the
+Set these as secrets of the `Production` environment (**Settings >
+Environments > Production > Environment secrets**) in the novalauncher
+repository. Every job of the workflow runs in that environment, so its
+protection rules (required reviewers, allowed branches and tags) apply to
+each job. If it limits deployment branches and tags, allow the `v*.*.*`
+release tags, or the jobs cannot start. None of the secrets is in the
 repository. The workflow uses no GitHub variables.
 
 | Secret | Used for |
@@ -1144,8 +1148,8 @@ that fits it:
 - **Bucket layout.** All files at the bucket root, like NovaQuire's bucket.
   The feed URL must therefore be the bucket's public root plus
   `/latest.json`; a feed under a sub-folder is refused by the check job.
-- **Secrets setup.** Plain repository secrets, with no GitHub environment
-  (NovaQuire uses a `Production` environment).
+- **Secrets setup.** Secrets of the `Production` GitHub environment, like
+  NovaQuire.
 - **macOS `.dmg`.** Built and uploaded for first installs; nothing links to
   it yet (the launcher is not on novasuite's download page).
 - **Signature files.** The bundler's `.sig` files are uploaded next to the

@@ -10,7 +10,9 @@ name: Release
 # or by hand (Actions > Release > Run workflow) with an existing tag, which
 # builds and publishes that tag again.
 #
-# Repository secrets it reads (names only; never put a value in this file):
+# Secrets it reads, all from the GitHub environment Production (names only;
+# never put a value in this file). Every job that reads one runs in that
+# environment, so its protection rules apply to each of them:
 #   Launcher self-update (NOV-161)
 #     NOVALAUNCHER_UPDATE_FEED_URL        https://<R2 public URL of the bucket>/latest.json, compiled into the app
 #     NOVALAUNCHER_UPDATER_PUBKEY         public updater key (.pub of `tauri signer generate`), compiled into the app
@@ -65,6 +67,7 @@ jobs:
   check:
     name: Check tag, version and secrets
     runs-on: ubuntu-latest
+    environment: Production
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -127,6 +130,7 @@ jobs:
     name: Build Windows (NSIS)
     needs: check
     runs-on: windows-latest
+    environment: Production
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
@@ -266,6 +270,7 @@ jobs:
     name: Build macOS (universal .app and .dmg)
     needs: check
     runs-on: macos-latest
+    environment: Production
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
@@ -367,6 +372,7 @@ jobs:
     name: Publish packages and latest.json to R2
     needs: [check, build-windows, build-macos]
     runs-on: ubuntu-latest
+    environment: Production
     env:
       VERSION: ${{ needs.check.outputs.version }}
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_RELEASES_ACCESS_KEY_ID }}
