@@ -20,6 +20,7 @@ import { createChangelogs } from "./changelog.js";
 import { createNewsFeed } from "./news.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
 import { createSpeedTest, measureLineSpeed } from "./speedtest.js";
+import { createBadgeSync, drawOverlay } from "./badge.js";
 
 const MAX_MANIFEST_BYTES = 1_000_000; // NOV-002: cap what is read from the network.
 const invoke = window.__TAURI__?.core.invoke ?? (async () => {});
@@ -70,6 +71,17 @@ const speedTest = createSpeedTest({
   onChange: () => render(),
 });
 const SPEED_CHECK_INTERVAL_MS = 60_000;
+// The pending-update count on the taskbar (Windows) or Dock (macOS) icon
+// (NOV-149): the same count as the sidebar badge, first sent once the startup
+// check has ended, then on each change and again when the window comes back.
+const iconBadge = createBadgeSync({
+  send: (count) => {
+    const size = Math.round(16 * (window.devicePixelRatio || 1));
+    const icon = platform === "windows" ? drawOverlay(count, size) : null;
+    return invoke("set_update_badge", { count, icon, size });
+  },
+  onError: (error) => console.error("novalauncher: set_update_badge failed", error),
+});
 
 function openStorage() {
   try {
@@ -124,6 +136,7 @@ function render() {
   const updates = findUpdates(catalog.products, versions, installed).length;
   updateCount.textContent = String(updates);
   updateCount.hidden = updates === 0;
+  iconBadge.show(updates);
   for (const item of document.querySelectorAll(".nav-item")) {
     if (item.dataset.view === state.view) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -364,6 +377,7 @@ requestAnimationFrame(() =>
         verified = detected ? refreshed.read : [];
         checkedAt = new Date();
         render();
+        iconBadge.ready();
         autoUpdate.checkEnded();
       });
     });
@@ -378,7 +392,12 @@ requestAnimationFrame(() =>
     setInterval(() => {
       if (!document.hidden && state.view === "downloads") speedTest.check();
     }, SPEED_CHECK_INTERVAL_MS);
-    const windowShown = createWindowShownHandler({ detect: detectSoon, versionRefresher });
+    const refreshOnShow = createWindowShownHandler({ detect: detectSoon, versionRefresher });
+    // A taskbar overlay may be lost while the window is hidden, so it is set again.
+    const windowShown = () => {
+      iconBadge.resend();
+      refreshOnShow();
+    };
     window.addEventListener("focus", windowShown);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
