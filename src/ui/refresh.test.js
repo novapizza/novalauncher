@@ -292,7 +292,7 @@ test("launcher left running: a release published meanwhile turns Launch into Upd
   assert.match(cardOf("nmtr"), /Update · v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
   assert.doesNotMatch(cardOf("nmtr"), /data-action="launch"/);
   assert.match(cardOf("novapad"), /Installed · v1\.6\.18<.*data-action="launch"[^>]*><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch</s);
-  assert.match(cardOf("novagitx"), /Available · v1\.0\.3<.*data-action="install"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</s);
+  assert.match(cardOf("novagitx"), />v1\.0\.3<.*data-action="install"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</s);
 });
 
 // NOV-120: the same scenario through the handler main.js runs on window focus

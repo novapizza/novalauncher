@@ -73,15 +73,16 @@ Each theme defines the same set of variables. Rules use the variables only.
 |---|---|---|---|
 | `--bg` | `#141218` | `#f8f8fa` | Canvas under the background art |
 | `--sidebar` | `#1c1b21` | `#f8f8fa` | Sidebar; upcoming-app cards |
-| `--card` | `#201f25` | `#ffffff` | Cards and panels |
-| `--card-hover` | `#2b292f` | `#f4f3f7` | Hovered card; hovered nav item |
+| `--card` | `#26242c` | `#ffffff` | Cards and panels |
+| `--card-hover` | `#302e37` | `#f4f3f7` | Hovered card; hovered nav item |
 | `--chip` | `#1c1b21` | `#f4f3f7` | Tags, inputs, inset boxes |
 | `--versions-bg` | `#1c1b21` | `#e9e7f0` | Version box and size tag (must differ from card and hovered card) |
-| `--border` | transparent | `#eae8f0` | Hairline around cards and controls |
+| `--border` | white at 8% | `#eae8f0` | Hairline around cards and controls; carries the card edge in dark |
 | `--text` | `#e6e1e9` | `#111827` | Primary text |
-| `--muted` | `#cac4d1` | `#4b5563` | Secondary text |
+| `--muted` | `#cac4d1` | `#4b5563` | Secondary text on the page background |
+| `--subtle` | `#aca6b6` | `#4b5563` | Secondary text on a card (app descriptions and taglines) |
 | `--outline` | `#938f9a` | `#6b7280` | Tertiary text, placeholders, footer |
-| `--shadow` | none | two soft layers | Card elevation (light only) |
+| `--shadow` | one soft drop | two soft layers | Card elevation |
 
 ### Accent and states
 
@@ -92,9 +93,10 @@ Each theme defines the same set of variables. Rules use the variables only.
 | `--btn-secondary-bg` / `-text` / `-border` | `#36343a` / `#e6e1e9` / transparent | `#ffffff` / `#111827` / `#d5d1e0` | Secondary button; theme picker options |
 | `--nav-active-bg` / `-text` | `#c4b5fd` / `#514483` | `#ede9fe` / `#6d28d9` | Current nav item; chosen theme option |
 | `--pill-active-bg` / `-text` | `#c4b5fd` / `#514483` | `#111827` / `#ffffff` | Pressed filter pill |
+| `--btn-tonal-bg` / `-text` / `-border` | `#3b3166` / `#e4dcff` / `#5b4d99` | `#ede9fe` / `#6d28d9` / `#c4b5fd` | Install button |
 | `--btn-update-bg` / `-text` | `#eedb79` / `#07060b` | `#f59e0b` / `#111827` | Update button; update counter in the nav |
 | `--update-bg` / `-text` / `-border` | `#37321a` / `#eedb79` / transparent | `#fffbeb` / `#b45309` / `#fde68a` | "Update · v…" tag |
-| `--installed-bg` / `-text` / `-border` | `#1c1b21` / `#dfd5ff` / transparent | `#ecfdf5` / `#059669` / `#a7f3d0` | "Installed · v…" tag; install success |
+| `--installed-bg` / `-text` / `-border` | `#17291f` / `#86efac` / `#24523a` | `#ecfdf5` / `#059669` / `#a7f3d0` | "Installed · v…" tag; install success |
 | `--badge-bg` / `-text` | `#d1bf60` / `#594d00` | `#ede9fe` / `#6d28d9` | Product badges ("Beta"); "Coming Soon" |
 | `--warn` | `#eedb79` | `#b45309` | Errors, new version number, "No launch data" |
 
@@ -108,6 +110,10 @@ Drawn in CSS, with nothing to fetch.
   bottom right and a faint violet glow top right.
 
 Cards, chips and the sidebar are opaque, so the art never shows under text.
+In dark the card's fill is almost the same brightness as the violet glow, so
+the card's edge comes from the hairline border and the soft drop shadow, as it
+does in light. `--subtle` is used only on opaque cards, where it reaches
+6.5:1; text on the background keeps `--muted`.
 `--text`, `--muted` and `--accent` reach at least 4.5:1 against every point of
 the background in both themes; `app-css.test.js` checks this.
 
@@ -121,8 +127,8 @@ the background in both themes; `app-css.test.js` checks this.
 | `--radius-lg` | 16px | Feature surfaces only: Home hero, News roadmap feature |
 | `--radius-pill` | 999px | Filter pills, nav counter, switch |
 
-The bigger the surface, the bigger the corner. Elevation comes from fill in
-the dark theme and from the hairline border plus `--shadow` in the light theme.
+The bigger the surface, the bigger the corner. In both themes a card is set
+apart by the hairline `--border` and `--shadow`, not by its fill alone.
 
 ## 5. Layout and spacing
 
@@ -157,12 +163,13 @@ optional count tag at the right ("4 apps", "1 ready", "Bandwidth: 4.8 MB/s").
 ### Buttons
 
 One height (32px minimum), one corner (sm), 0.875rem side padding, 18px icon
-before the label. Three ranks:
+before the label. Four ranks:
 
 | Rank | Class | Use |
 |---|---|---|
 | Primary | `.btn-primary` | The one action a surface is for: Launch, Update All, Explore the apps |
-| Secondary | `.btn-secondary` | Everything beside it: Install, View Changelog, Pause, Star on GitHub |
+| Tonal | `.btn-tonal` | The one action that gets an app: Install (and its Retry). Clearly an action, but never mistaken for Launch |
+| Secondary | `.btn-secondary` | Everything beside them: View Changelog, Pause, Star on GitHub |
 | Update | `.btn-update` | "A newer version is waiting" on an app card |
 | Ghost | `.btn-ghost` | A disabled state that explains itself: "Coming soon", "Installing…" |
 
@@ -171,8 +178,10 @@ light). Press moves the button down 1px. A button never changes rank on hover.
 
 ### Tags
 
-Small facts about an app: status ("Available", "Installed · v0.9.2",
-"Update · v1.6.18"), badges, counts and group names. Label role, xs corner,
+Small facts about an app: status ("Installed · v0.9.2", "Update · v1.6.18"),
+the latest version of an app that is not installed ("v1.0.3", in the data
+font), badges, counts and group names. A not-installed app has no "Available"
+tag: its Install button already says so. Label role, xs corner,
 0.125rem × 0.5rem padding, never wrapped. Status tags that carry a colour use an
 inset 1px outline so every tag keeps the same size.
 
@@ -183,8 +192,9 @@ Label role, pill corner, 28px tall. Pressed uses `--pill-active-*`; the state is
 
 ### App card (All Apps)
 
-Icon (40px) and status tags on top; name (title role) with the tagline beside
-it, moving under the name when both do not fit; a two-line description; a
+Icon (40px) and status tags on top, sharing one centre line; name (title role, `--text`) with the
+tagline beside it, moving under the name when both do not fit; a two-line
+description (`--subtle`, a clear step below the name); a
 footer with platforms on the left and the one action on the right. The name
 never wraps or clips. Upcoming apps use the sidebar fill.
 
@@ -220,7 +230,8 @@ speed sparkline.
 
 ### Footer
 
-Quiet text in the outline colour above a hairline, not a panel.
+Quiet text in the outline colour above a hairline, not a panel. The maker line
+is a label, so it is set in sans, not mono.
 
 ## 7. Interaction
 
@@ -245,7 +256,7 @@ are novasuite's glyphs on a coloured tile, drawn inline without blur filters.
 
 ## 9. Copy
 
-- Capitalisation is not consistent yet: see open question 9.
+- Capitalisation is not consistent yet: see open question 7.
 - A button says what happens: Launch, Install, Update, Update All. The status
   that follows uses the same verb: Installing…, Installed, Install failed.
 - Errors name what failed and why; they do not apologise.
@@ -265,6 +276,8 @@ The tests in `src/ui/*.test.js` check parts of this system on every
 ## 11. Open questions for review
 
 These are known gaps or choices worth a second opinion. None is decided.
+(The dark card edge and the dark installed colour were raised in the first
+review and are now fixed.)
 
 1. **Two purples.** `--accent` (text) and `--btn-primary-bg` (fills, focus) are
    different values in the dark theme (`#dfd5ff` and `#c4b5fd`). Should they
@@ -272,22 +285,16 @@ These are known gaps or choices worth a second opinion. None is decided.
 2. **Pressed filter pill differs by theme.** Lavender in dark, near-black in
    light. Should light use the nav-active lavender too, so the two themes behave
    the same?
-3. **The installed tag is not green in dark.** Light shows installed in green,
-   dark in lavender on the chip fill. Should dark have its own green, so
-   "installed" reads the same in both themes?
-4. **"100% open source" uses `--warn`.** It borrows the warning colour for
+3. **"100% open source" uses `--warn`.** It borrows the warning colour for
    emphasis. Should it use the accent, or a dedicated highlight token?
-5. **Notify Me has two ranks.** It is secondary on Home (beside news) and
+4. **Notify Me has two ranks.** It is secondary on Home (beside news) and
    primary on News (the only action there). Is that the right reading of the
    rank rule?
-6. **Opening page.** The launcher opens on All Apps. For a launcher, opening on
+5. **Opening page.** The launcher opens on All Apps. For a launcher, opening on
    Home when at least one app is installed may be better.
-7. **No border in dark.** Dark cards rely on fill alone (`--border` is
-   transparent). On some screens adjacent cards and the hovered state are close
-   in value. Is a faint dark border worth adding?
-8. **The toast shadow** is the one raw colour left in the stylesheet outside the
+6. **The toast shadow** is the one raw colour left in the stylesheet outside the
    theme blocks.
-9. **Capitalisation is mixed.** Some headings and buttons use title case
+7. **Capitalisation is mixed.** Some headings and buttons use title case
    ("Pending Updates", "View Changelog", "Notify Me", "Coming Soon"), others use
    sentence case ("Developer tools", "Explore the apps", "Browse all apps").
    Group titles come from novasuite in sentence case. Proposal: sentence case

@@ -186,7 +186,7 @@ function installCard(install, installed = {}) {
 test("idle: offers an enabled Install button and no install status", () => {
   const html = installCard(null);
 
-  assert.match(html, /<button class="btn btn-secondary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</);
+  assert.match(html, /<button class="btn btn-tonal" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</);
   assert.doesNotMatch(html, /<button[^>]*data-action="install"[^>]*disabled/);
   assert.doesNotMatch(html, /class="install-/);
 });
@@ -228,7 +228,7 @@ test("error: shows the message as text and offers Retry", () => {
   const html = installCard({ state: "error", message: 'download failed: <b>"404"</b>' });
 
   assert.match(html, /class="install-status error" role="alert"[^>]*>Install failed: download failed: &lt;b&gt;&quot;404&quot;&lt;\/b&gt;</);
-  assert.match(html, /<button class="btn btn-secondary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry</);
+  assert.match(html, /<button class="btn btn-tonal" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry</);
   assert.doesNotMatch(html, /<progress/);
   assert.doesNotMatch(html, /<b>/);
 });
@@ -408,8 +408,9 @@ test("installed NovaProxy and NovaQuire: Launch on Windows and macOS with novasu
 });
 
 test("shows the cached latest version on the status pill", () => {
-  assert.match(card(apps({}, { novapad: "2.4.1" }), "novapad"), /Available · v2\.4\.1/);
-  assert.match(card(apps(), "nmtr"), />Available</);
+  // Not installed: the tag is the latest version only; no tag while it is unknown.
+  assert.match(card(apps({}, { novapad: "2.4.1" }), "novapad"), /<span class="status-pill available">v2\.4\.1<\/span>/);
+  assert.doesNotMatch(card(apps(), "nmtr"), /status-pill available|>Available</);
 });
 
 test("shows an unreleased app as in development, with no install action", () => {

@@ -72,8 +72,10 @@ function renderIcon(p) {
 function status(p, versions) {
   if (p.version.status === "unreleased") return ["In development", "muted"];
   if (p.version.status === "unavailable") return ["Version unavailable", "muted"];
+  // Not installed: the Install button already says it can be installed, so
+  // the tag shows only what it adds, the latest version (none when unknown).
   const latest = versions[p.slug];
-  return [latest ? `Available 路 v${latest}` : "Available", "available"];
+  return [latest ? `v${latest}` : "", "available"];
 }
 
 // Detected on this computer (installed.js): version and folder as the installer recorded them.
@@ -102,7 +104,7 @@ const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}鈥
 
 // How an install is worded and which button starts it: a first install, or an
 // update of an installed app (the same install engine runs for both).
-const INSTALL = { action: "install", style: "btn-secondary", doing: "Installing", done: "Installed", failed: "Install failed" };
+const INSTALL = { action: "install", style: "btn-tonal", doing: "Installing", done: "Installed", failed: "Install failed" };
 const UPDATE = { action: "update", style: "btn-update", doing: "Updating", done: "Updated", failed: "Update failed" };
 
 // Install and Update download a release (the design's download icon); Retry passes "rotate".
@@ -196,7 +198,7 @@ function renderCard(p, versions, installed, installs, platform) {
   } else if (canLaunch(p, platform)) {
     action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button>`;
   }
-  let statusPill = `<span class="status-pill ${statusClass}">${esc(statusText)}</span>`;
+  let statusPill = statusText ? `<span class="status-pill ${statusClass}">${esc(statusText)}</span>` : "";
   if (app) statusPill = outdated ? updatePill(app, latest) : installedPill(app);
   return (
     `<article class="app-card${isReleased(p) ? "" : " upcoming"}" data-slug="${esc(p.slug)}">` +
@@ -266,7 +268,7 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
 }
 
 function footer() {
-  return `<footer class="app-footer"><span>漏 2026 Nova Suite 路 Open source 路 More tools at coding4pizza.com</span><span class="accent mono">Made by NOVAPIZZA</span></footer>`;
+  return `<footer class="app-footer"><span>漏 2026 Nova Suite 路 Open source 路 More tools at coding4pizza.com</span><span class="accent">Made by NOVAPIZZA</span></footer>`;
 }
 
 // The two products the Home design's What's New card names (NOV-113).

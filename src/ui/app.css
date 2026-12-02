@@ -71,13 +71,21 @@
 [data-theme="dark"] {
   --bg: #141218;
   --sidebar: #1c1b21;
-  --card: #201f25;
-  --card-hover: #2b292f;
+  --card: #26242c;
+  --card-hover: #302e37;
   --chip: #1c1b21;
   --versions-bg: #1c1b21;
-  --border: transparent;
+  /* The card's edge: fill alone cannot separate a card from the violet glow
+     (their luminance is almost equal), so a hairline carries it, as the
+     border and shadow do in the light theme. */
+  --border: rgba(255, 255, 255, 0.08);
   --text: #e6e1e9;
   --muted: #cac4d1;
+  /* Secondary text on an opaque card: a clear step below --text (11.9:1 vs
+     6.5:1 on --card), so an app's name leads and its description follows.
+     Only for card text: on the page background --muted keeps 4.5:1 at every
+     point of the night sky. */
+  --subtle: #aca6b6;
   --outline: #938f9a;
   --accent: #dfd5ff;
   --nav-active-bg: #c4b5fd;
@@ -89,18 +97,21 @@
   --btn-secondary-bg: #36343a;
   --btn-secondary-text: #e6e1e9;
   --btn-secondary-border: transparent;
+  --btn-tonal-bg: #3b3166;
+  --btn-tonal-text: #e4dcff;
+  --btn-tonal-border: #5b4d99;
   --badge-bg: #d1bf60;
   --badge-text: #594d00;
   --warn: #eedb79;
-  --installed-bg: #1c1b21;
-  --installed-text: #dfd5ff;
-  --installed-border: transparent;
+  --installed-bg: #17291f;
+  --installed-text: #86efac;
+  --installed-border: #24523a;
   --update-bg: #37321a;
   --update-text: #eedb79;
   --update-border: transparent;
   --btn-update-bg: #eedb79;
   --btn-update-text: #07060b;
-  --shadow: none;
+  --shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.6);
   /* novasuite's night sky (home hero): a violet glow fading into the deep void,
      a faint lavender and cyan milky-way band and two tiles of dim stars. */
   --bg-art:
@@ -123,6 +134,7 @@
   --border: #eae8f0;
   --text: #111827;
   --muted: #4b5563;
+  --subtle: #4b5563;
   --outline: #6b7280;
   --accent: #7c3aed;
   --nav-active-bg: #ede9fe;
@@ -134,6 +146,9 @@
   --btn-secondary-bg: #ffffff;
   --btn-secondary-text: #111827;
   --btn-secondary-border: #d5d1e0;
+  --btn-tonal-bg: #ede9fe;
+  --btn-tonal-text: #6d28d9;
+  --btn-tonal-border: #c4b5fd;
   --badge-bg: #ede9fe;
   --badge-text: #6d28d9;
   --warn: #b45309;
@@ -575,9 +590,10 @@ main > * + * {
   background: var(--sidebar);
 }
 
+/* Icon and status tag share one centre line. */
 .card-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
 }
@@ -603,8 +619,10 @@ main > * + * {
   gap: 0.25rem;
 }
 
+/* Not installed: the tag is only the latest version, a machine value. */
 .status-pill.available {
   color: var(--accent);
+  font: var(--font-data);
 }
 
 /* Inset outline, so the pill keeps the size of the other status pills. */
@@ -646,7 +664,7 @@ main > * + * {
 }
 
 .blurb {
-  color: var(--muted);
+  color: var(--subtle);
   font: var(--font-label);
 }
 
@@ -654,7 +672,7 @@ main > * + * {
   display: -webkit-box;
   margin-top: 0.25rem;
   overflow: hidden;
-  color: var(--muted);
+  color: var(--subtle);
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
@@ -734,9 +752,11 @@ main > * + * {
   -webkit-user-select: text;
 }
 
-/* Buttons: one height, one corner, three ranks. Primary is the one action a
-   surface is for (Launch, Update All); secondary is everything beside it;
-   update is the amber "a newer version is waiting". */
+/* Buttons: one height, one corner, four ranks. Primary is the one action a
+   surface is for once an app is yours (Launch, Update All); tonal is the one
+   action that gets an app (Install), clearly an action but never mistaken for
+   Launch; secondary is everything beside them; update is the amber "a newer
+   version is waiting". */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -777,6 +797,12 @@ main > * + * {
   color: var(--btn-update-text);
 }
 
+.btn-tonal {
+  border-color: var(--btn-tonal-border);
+  background: var(--btn-tonal-bg);
+  color: var(--btn-tonal-text);
+}
+
 /* Hover moves each rank a step toward the text colour: lighter on the dark
    theme, darker on the light one. A button never changes rank on hover. */
 .btn-primary:hover {
@@ -789,6 +815,10 @@ main > * + * {
 
 .btn-update:hover {
   background: color-mix(in srgb, var(--btn-update-bg) 86%, var(--text));
+}
+
+.btn-tonal:hover {
+  background: color-mix(in srgb, var(--btn-tonal-bg) 80%, var(--btn-tonal-border));
 }
 
 .btn-ghost {
@@ -1638,8 +1668,8 @@ main > * + * {
   font: var(--font-small);
 }
 
-.app-footer .mono {
-  color: var(--outline);
+.app-footer .accent {
+  font-weight: 500;
 }
 
 .toast {
