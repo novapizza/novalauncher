@@ -76,6 +76,13 @@ test("NOV-135: the sidebar's icons are the set's own, written into index.html so
   assert.equal(rule(".nav-item svg").width, "20px");
 });
 
+test("NOV-159: the set has the monitor, sun and moon icons for the sidebar's theme switch", () => {
+  for (const name of ["monitor", "sun", "moon"]) {
+    assert.ok(icons.ICON_NAMES.includes(name), `the set lists ${name}`);
+    assert.match(icon(name), new RegExp(`^<svg class="icon" data-icon="${name}" `));
+  }
+});
+
 test("NOV-135: a button shows its icon at 18px before its label, centred on the text", () => {
   const button = rule(".btn");
   const inButton = rule(".btn .icon");
