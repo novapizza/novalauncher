@@ -18,6 +18,10 @@ const PATHS = {
   news: `<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 12.5h8M8 16h5"/>`,
   sliders: `<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
   list: `<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>`,
+  // The sidebar's theme switch (NOV-159): Match system, Light, Dark.
+  monitor: `<rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M12 16v4M8.5 20h7"/>`,
+  sun: `<circle cx="12" cy="12" r="3.5"/><path d="M12 3.5V5M12 19v1.5M3.5 12H5M19 12h1.5M5.99 5.99l1.06 1.06M16.95 16.95l1.06 1.06M5.99 18.01l1.06-1.06M16.95 7.05l1.06-1.06"/>`,
+  moon: `<path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a7.5 7.5 0 0 0 10 10z"/>`,
 };
 
 export const ICON_NAMES = Object.keys(PATHS);

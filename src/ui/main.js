@@ -3,7 +3,7 @@
 // network on that path; versions are refreshed only after first paint.
 import catalog from "./catalog.data.js";
 import { findUpdates, hasActiveInstall, latestReleaseSlugs, renderView, timeAgo } from "./view.js";
-import { applyThemeChoice, readThemeChoice } from "./theme.js";
+import { applyThemeChoice, markThemeChoice, readThemeChoice } from "./theme.js";
 import {
   createVersionRefresher,
   createWindowShownHandler,
@@ -30,6 +30,7 @@ const main = document.getElementById("main");
 const search = document.getElementById("search");
 const toast = document.getElementById("toast");
 const updateCount = document.getElementById("update-count");
+const themeButtons = document.querySelectorAll(".theme-btn");
 const storage = openStorage();
 const state = { view: "apps", filter: "all", query: "", newsFilter: "all" };
 const topbar = document.getElementById("topbar");
@@ -118,6 +119,7 @@ function controlSelector(el) {
 function render() {
   // The page is redrawn whole; the keyboard's place in it is kept.
   const focused = controlSelector(document.activeElement);
+  const themeChoice = readThemeChoice(storage);
   main.innerHTML = renderView(state.view, {
     snapshot: catalog,
     state,
@@ -132,7 +134,7 @@ function render() {
     checkFailed,
     verified,
     releases,
-    themeChoice: readThemeChoice(storage),
+    themeChoice,
     autoUpdate: readAutoUpdate(storage),
     lineSpeed: speedTest.state(),
   });
@@ -145,6 +147,18 @@ function render() {
     if (item.dataset.view === state.view) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   }
+  markThemeChoice(themeChoice, themeButtons);
+}
+
+// Settings > Theme and the sidebar's theme buttons (NOV-159) set the same
+// choice; the redraw marks it in both.
+function chooseTheme(choice) {
+  applyThemeChoice(choice, {
+    storage,
+    root: document.documentElement,
+    prefersDark: matchMedia("(prefers-color-scheme: dark)").matches,
+  });
+  render();
 }
 
 let toastTimer;
@@ -189,8 +203,9 @@ function loadHomeNotes() {
 const DOWNLOAD_CONTROLS = new Set(["pause", "resume", "cancel"]);
 
 document.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-view], [data-nav], [data-filter], [data-news-filter], [data-action]");
+  const target = event.target.closest("[data-view], [data-nav], [data-filter], [data-news-filter], [data-action], [data-theme-choice]");
   if (!target) return;
+  if (target.dataset.themeChoice) return chooseTheme(target.dataset.themeChoice);
   if (target.dataset.view || target.dataset.nav) return go(target.dataset.view || target.dataset.nav);
   if (target.dataset.newsFilter) {
     state.newsFilter = target.dataset.newsFilter;
@@ -299,11 +314,7 @@ main.addEventListener("change", (event) => {
     return autoUpdate.settingChanged();
   }
   if (event.target.name !== "theme") return;
-  applyThemeChoice(event.target.value, {
-    storage,
-    root: document.documentElement,
-    prefersDark: matchMedia("(prefers-color-scheme: dark)").matches,
-  });
+  chooseTheme(event.target.value);
 });
 
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
