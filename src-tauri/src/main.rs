@@ -4,6 +4,7 @@
 mod badge;
 mod install;
 mod launch;
+mod selfupdate;
 
 const PRODUCT_PAGE_BASE: &str = "https://novasuite.coding4pizza.com/";
 

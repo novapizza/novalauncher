@@ -1139,6 +1139,12 @@ pub fn begin(slug: &str) -> Result<InFlight, InstallError> {
     Ok(InFlight(slug.to_owned(), control))
 }
 
+/// Whether any product install runs (NOV-161: the launcher's own update
+/// waits until none does). Not implemented yet.
+pub fn any_running() -> bool {
+    false
+}
+
 fn short_id(product_id: &str) -> String {
     product_id.chars().take(40).collect()
 }
