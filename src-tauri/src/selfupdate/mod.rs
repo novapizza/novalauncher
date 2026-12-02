@@ -92,11 +92,17 @@ pub fn is_newer(current: &Version, remote: &Version) -> bool {
     without_build(remote) > without_build(current)
 }
 
-/// The `.app` bundle a macOS executable runs from. Not implemented yet.
+/// The `.app` bundle a macOS executable runs from (`<bundle>/Contents/MacOS/<exe>`),
+/// or none. The updater installs over the folder holding the executable
+/// unless it is in such a bundle, so a bare binary (as `npm run build`
+/// makes) must never install: it would replace the folder it sits in.
 #[cfg(any(target_os = "macos", test))]
 pub fn mac_bundle_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    let _ = exe;
-    None
+    use std::ffi::OsStr;
+    let macos = exe.parent().filter(|dir| dir.file_name() == Some(OsStr::new("MacOS")))?;
+    let contents = macos.parent().filter(|dir| dir.file_name() == Some(OsStr::new("Contents")))?;
+    let bundle = contents.parent().filter(|dir| dir.extension() == Some(OsStr::new("app")))?;
+    Some(bundle.to_path_buf())
 }
 
 /// An update found by a check: the plugin's `Update`, or a fake in tests.
@@ -336,6 +342,13 @@ fn announce(app: &tauri::AppHandle, updates: &SelfUpdate) {
 /// installed app) is returned as text.
 async fn find_update(app: &tauri::AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     use tauri_plugin_updater::UpdaterExt;
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().map_err(|error| format!("could not find the running app: {error}"))?;
+        if mac_bundle_of(&exe).is_none() {
+            return Err("NovaLauncher is not running from an .app bundle, so it cannot update itself".into());
+        }
+    }
     let updater = app
         .updater_builder()
         .version_comparator(|current, release| is_newer(&current, &release.version))
