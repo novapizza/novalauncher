@@ -1,4 +1,5 @@
-use super::{dock_label, overlay_image};
+use super::{dock_label, overlay_image, tray_icon};
+use tauri::image::Image;
 
 #[test]
 fn no_pending_update_clears_the_dock_badge() {
@@ -48,4 +49,46 @@ fn refuses_an_empty_or_oversized_picture() {
     assert!(overlay_image(3, Some(pixels(257)), 257).is_err());
     // A size whose byte count overflows u32 is refused, not wrapped.
     assert!(overlay_image(3, Some(Vec::new()), 1 << 15).is_err());
+}
+
+/// A size × size picture filled with one RGBA colour.
+fn filled(size: u32, rgba: [u8; 4]) -> Image<'static> {
+    Image::new_owned(rgba.repeat((size * size) as usize), size, size)
+}
+
+/// The RGBA colour of pixel (x, y).
+fn pixel(image: &Image<'_>, x: u32, y: u32) -> [u8; 4] {
+    let at = ((y * image.width() + x) * 4) as usize;
+    image.rgba()[at..at + 4].try_into().unwrap()
+}
+
+const APP_ICON: [u8; 4] = [10, 20, 30, 255];
+const DISC: [u8; 4] = [0xd1, 0x34, 0x38, 255];
+
+#[test]
+fn no_pending_update_keeps_the_plain_tray_icon() {
+    let icon = tray_icon(&filled(32, APP_ICON), None);
+    assert_eq!((icon.width(), icon.height()), (32, 32));
+    assert_eq!(icon.rgba(), filled(32, APP_ICON).rgba());
+}
+
+#[test]
+fn a_pending_update_draws_the_badge_on_the_tray_icons_bottom_right() {
+    // The badge covers the bottom-right 5/8 of the icon (20 of 32 px), scaled
+    // from the overlay whatever its size; the rest of the icon is untouched.
+    let icon = tray_icon(&filled(32, APP_ICON), Some(&filled(16, DISC)));
+    assert_eq!((icon.width(), icon.height()), (32, 32));
+    assert_eq!(pixel(&icon, 12, 12), DISC);
+    assert_eq!(pixel(&icon, 31, 31), DISC);
+    assert_eq!(pixel(&icon, 11, 31), APP_ICON);
+    assert_eq!(pixel(&icon, 31, 11), APP_ICON);
+    assert_eq!(pixel(&icon, 0, 0), APP_ICON);
+}
+
+#[test]
+fn the_transparent_corners_of_the_badge_let_the_tray_icon_show_through() {
+    let icon = tray_icon(&filled(32, APP_ICON), Some(&filled(16, [0, 0, 0, 0])));
+    assert_eq!(icon.rgba(), filled(32, APP_ICON).rgba());
+    let half = tray_icon(&filled(32, [0, 0, 0, 255]), Some(&filled(16, [255, 255, 255, 128])));
+    assert_eq!(pixel(&half, 31, 31), [128, 128, 128, 255]);
 }
