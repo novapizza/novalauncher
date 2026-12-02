@@ -244,10 +244,12 @@ impl<P: Offer> Machine<P> {
     }
 
     /// Starts downloading the update found; none when it is already
-    /// downloaded.
+    /// downloaded, and then the state is ready again (after a failed
+    /// recheck or install, which keep the package).
     pub fn begin_download(&mut self) -> Result<Option<P>, String> {
         let offer = self.ready_to_act()?.clone();
         if self.bytes.is_some() {
+            self.state = State::Ready { version: offer.version().to_owned() };
             return Ok(None);
         }
         self.state = State::Downloading { version: offer.version().to_owned(), downloaded: 0, total: None };
@@ -389,6 +391,8 @@ pub async fn check_launcher_update(
 #[tauri::command]
 pub async fn download_launcher_update(app: tauri::AppHandle, updates: tauri::State<'_, SelfUpdate>) -> Result<(), String> {
     let Some(update) = updates.lock().begin_download()? else {
+        // Already downloaded: tell the UI it is ready again.
+        announce(&app, &updates);
         return Ok(());
     };
     announce(&app, &updates);
