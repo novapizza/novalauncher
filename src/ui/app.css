@@ -293,6 +293,7 @@ svg {
 /* One change of state for every control: quick, colour only. */
 .btn,
 .nav-item,
+.theme-btn,
 .filter-pill,
 .app-card,
 .home-launch,
@@ -441,6 +442,62 @@ svg {
 
 .nav-badge[hidden] {
   display: none;
+}
+
+/* Theme switch (NOV-159): Match system, Light and Dark as icon buttons above
+   Settings, coloured like the nav items; the pressed one is the stored choice. */
+.theme-switch {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 0.25rem 0.375rem;
+}
+
+.theme-btn {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 2rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.theme-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.theme-btn:hover {
+  background: var(--card-hover);
+  color: var(--text);
+}
+
+.theme-btn[aria-pressed="true"] {
+  background: var(--active-bg);
+  color: var(--active-text);
+}
+
+/* Its name, above the button, for the mouse and the keyboard alike. */
+.theme-btn:hover::after,
+.theme-btn:focus-visible::after {
+  content: attr(data-label);
+  position: absolute;
+  z-index: 10;
+  bottom: calc(100% + 0.375rem);
+  left: 50%;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-xs);
+  background: var(--card);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text);
+  font: var(--font-label);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 
 /* Top bar + content */
@@ -1906,6 +1963,19 @@ main > .visually-hidden + * {
     color: var(--text);
     font: var(--font-label);
     pointer-events: none;
+  }
+
+  /* The rail is too narrow for a row: the theme buttons stack, tooltips to the right. */
+  .theme-switch {
+    flex-direction: column;
+    padding: 0 0 0.375rem;
+  }
+
+  .theme-btn:hover::after,
+  .theme-btn:focus-visible::after {
+    bottom: auto;
+    left: calc(100% + 0.5rem);
+    transform: none;
   }
 
   .home-split,

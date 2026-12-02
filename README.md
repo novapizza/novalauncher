@@ -102,6 +102,17 @@ checks it matches the set), so nothing is fetched and the icons are in the
 first frame. Buttons that only report a state (Installing…, Updating…,
 Queued, Updating All…, Coming soon) have no icon.
 
+## Theme switch in the sidebar
+
+Three icon buttons at the bottom of the sidebar, just above Settings, switch
+the theme (NOV-159): a monitor for **Match system**, a sun for **Light** and a
+moon for **Dark**. They set the same choice as the Theme card in Settings
+(`src/ui/theme.js`, stored as `novalauncher.theme`), and the active one is
+highlighted like the current sidebar page, Match system included. Switching in
+either place updates the other. Each button has a name for screen readers and
+a tooltip on hover and on keyboard focus, and is reached with Tab. In the
+narrow icon rail (under 1100px wide) the three buttons stack in a column.
+
 ## Window background
 
 Each theme has a background of its own behind the content area (NOV-136),

@@ -34,6 +34,18 @@
         </button>
       </nav>
       <div class="nav nav-bottom">
+        <!-- Same choice as Settings > Theme (NOV-159); main.js marks the pressed one. -->
+        <div class="theme-switch" role="group" aria-label="Theme">
+          <button class="theme-btn" type="button" data-theme-choice="system" aria-label="Match system theme" data-label="Match system theme" aria-pressed="false">
+            <svg class="icon" data-icon="monitor" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M12 16v4M8.5 20h7"/></svg>
+          </button>
+          <button class="theme-btn" type="button" data-theme-choice="light" aria-label="Light theme" data-label="Light theme" aria-pressed="false">
+            <svg class="icon" data-icon="sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.5"/><path d="M12 3.5V5M12 19v1.5M3.5 12H5M19 12h1.5M5.99 5.99l1.06 1.06M16.95 16.95l1.06 1.06M5.99 18.01l1.06-1.06M16.95 7.05l1.06-1.06"/></svg>
+          </button>
+          <button class="theme-btn" type="button" data-theme-choice="dark" aria-label="Dark theme" data-label="Dark theme" aria-pressed="false">
+            <svg class="icon" data-icon="moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 14.5A8 8 0 1 1 9.5 4.5a7.5 7.5 0 0 0 10 10z"/></svg>
+          </button>
+        </div>
         <button class="nav-item" type="button" data-view="settings" data-label="Settings">
           <svg class="icon" data-icon="sliders" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="nav-label">Settings</span>
         </button>
