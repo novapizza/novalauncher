@@ -548,7 +548,7 @@ The **Downloads & Updates** item in the sidebar (NOV-095) shows, from the
 same catalog, installed-app lookup and install engine as the cards:
 
 - **Summary.** How many updates are available (also shown as a badge on the
-  sidebar item), how many installs or updates are running, and when the last
+  sidebar item and on the app icon, see "Update badge on the app icon"), how many installs or updates are running, and when the last
   check finished ("Last check failed" when detection or a manifest read
   failed). Until the first lookup of installed apps and latest
   versions after start has ended, it says "Checking for updates…" and shows
@@ -566,13 +566,29 @@ same catalog, installed-app lookup and install engine as the cards:
     time left ("~2s remaining", in minutes or hours when longer), worked out
     from the bytes left and the speed over the last second. No time left is
     shown while the speed or size is unknown;
-  - **Bandwidth** in the section head: the speeds of all running downloads
-    added up ("Bandwidth: 4.8 MB/s"). It shows "Bandwidth: --" while no
-    download has a speed yet: nothing is downloading, every download is
-    paused, or the first second of a download has not passed. The figure
-    comes only from the install engine's own download speed; the launcher
-    runs no speed test and contacts no third party for it (NOV-108, on the
-    advice of NOV-105), so it adds no traffic and nothing to first paint;
+  - **Bandwidth** in the section head always shows a measured figure or a
+    clear reason (NOV-145):
+    - during a download, the speeds of all running downloads added up, from
+      the install engine ("Bandwidth: 4.8 MB/s", NOV-108);
+    - otherwise (nothing downloading, every download paused, or the first
+      second of a download), the result of a connection speed test against
+      Cloudflare ("Bandwidth: 52.3 MB/s (speed test)"). The test downloads
+      from `speed.cloudflare.com/__down` in the webview for up to 5 seconds
+      (25 MB at most, 15-second timeout) and sends no results back. It
+      starts after first paint, never blocks it, and its result is kept for
+      10 minutes. It is checked again when Downloads & Updates is opened and
+      every minute while that page is shown; only once the 10 minutes have
+      passed does a check test again. Tests never overlap, none starts while
+      an install or update runs or is paused, and a download that starts
+      cancels a running test;
+    - "Bandwidth: Testing…" until the first test ends, or "Bandwidth: Waiting
+      for downloads" while an install or update keeps the first test from
+      running; it runs as soon as no install or update is active;
+    - when a test fails: "Bandwidth: Offline" when the system is offline,
+      "Bandwidth: Unavailable" when Cloudflare cannot be reached, answers with
+      an error or times out, or the last good figure as "(speed test,
+      stale)" when there is one. A failed test is tried again after a
+      minute;
   - the platform the download is for ("Windows" or "macOS", the OS the
     launcher runs on) and a speed graph of the last twelve speeds, drawn
     once two are known;
@@ -631,6 +647,32 @@ start.
 
 The new parts take their colours from the theme variables only, so they
 follow the dark and light theme like the rest of the page.
+
+## Update badge on the app icon
+
+The number of installed apps with a pending update, the same count as the
+Downloads & Updates badge in the sidebar, is also shown on the launcher's
+icon (NOV-149):
+
+- **Windows:** a red disc with the count on the launcher's taskbar button
+  (1 to 9, then "9+"). Windows has no text badge, so the webview draws the
+  disc (16 px times the display scale) and the shell sets it as the taskbar
+  overlay icon (`set_update_badge` in `src-tauri/src/main.rs`). Windows
+  ignores overlays when the taskbar is set to small buttons.
+- **macOS:** the count on the Dock icon (`badgeLabel` of the Dock tile).
+  Not yet run on a Mac.
+- **Zero** clears the badge on both.
+- **When.** Never before first paint: the first badge is set once the first
+  lookup of installed apps and latest versions after start has ended. From
+  then on it follows every change of the count (a check, an install or
+  update ending, auto-update), also while the window is hidden, and is set
+  again each time the window gets focus or becomes visible. A count already
+  shown is not sent again.
+- **Hidden in the tray.** On macOS the Dock icon stays, so the badge stays
+  visible. On Windows the overlay belongs to the window's taskbar button,
+  which a window hidden in the tray does not have, so the same disc is also
+  drawn on the bottom-right of the tray icon; at zero the tray icon is the
+  plain app icon again. The tray's menu and clicks are unchanged.
 
 ## Auto-update
 
