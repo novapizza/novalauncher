@@ -283,15 +283,15 @@ test("launcher left running: a release published meanwhile turns Launch into Upd
     return html.slice(start, html.indexOf("</article>", start));
   };
   await refresher.refreshIfStale(); // At start.
-  assert.match(cardOf("nmtr"), /Installed · v0\.1\.3<.*data-action="launch"/s);
+  assert.match(cardOf("nmtr"), />Installed<.*>v0\.1\.3<.*data-action="launch"/s);
 
   published.nmtr = "1.0.6";
   clock.now = 3 * 60 * MINUTE;
   await refresher.refreshIfStale(); // Window shown again from the tray.
 
-  assert.match(cardOf("nmtr"), /Update · v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
+  assert.match(cardOf("nmtr"), />Update<.*>v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
   assert.doesNotMatch(cardOf("nmtr"), /data-action="launch"/);
-  assert.match(cardOf("novapad"), /Installed · v1\.6\.18<.*data-action="launch"[^>]*><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch</s);
+  assert.match(cardOf("novapad"), />Installed<.*>v1\.6\.18<.*data-action="launch"[^>]*><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch</s);
   assert.match(cardOf("novagitx"), />v1\.0\.3<.*data-action="install"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Install</s);
 });
 
@@ -332,7 +332,7 @@ test("window shown again: an installed app older than a release published meanwh
   await settled();
 
   assert.deepEqual(reads, [0, 3 * 60 * MINUTE], "the handler itself re-read the latest versions");
-  assert.match(app.card(), /Update · v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
+  assert.match(app.card(), />Update<.*>v1\.0\.6<.*data-action="update"[^>]*><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update</s);
   assert.doesNotMatch(app.card(), /data-action="launch"/);
 });
 

@@ -42,8 +42,8 @@ test("home: What's New lists NovaFinder and NovaProxy, the two products the desi
   const card = whatsNew(home());
 
   assert.deepEqual(WHATS_NEW, ["novafinder", "novaproxy"]);
-  assert.match(card, /<h2[^>]*>What&#39;s New<\/h2>/);
-  assert.match(card, /2 Releases/);
+  assert.match(card, /<h2[^>]*>What&#39;s new<\/h2>/);
+  assert.match(card, /2 releases/);
   assert.deepEqual(
     [...card.matchAll(/class="home-release" data-slug="([^"]+)"/g)].map((m) => m[1]),
     ["novafinder", "novaproxy"],
@@ -71,8 +71,8 @@ test("home: release notes show the changelog text of the GitHub release", () => 
   });
   const proxy = note(html, "novaproxy");
 
-  assert.match(html, /<h2>Recently Updated &amp; News<\/h2>/);
-  assert.match(html, /Latest Release Notes/);
+  assert.match(html, /<h2>Recently updated<\/h2>/);
+  assert.match(html, /Latest release notes/);
   assert.match(proxy, /<strong>NovaProxy v2\.4\.0<\/strong>/);
   assert.match(proxy, /<div class="dl-changelog-body"><h4>Fixes<\/h4><ul><li>Faster open\.<\/li><\/ul><\/div>/);
   assert.doesNotMatch(proxy, /releases\/tag/);
@@ -129,7 +129,7 @@ test("home: the Nova Cirrus card shows the coming-soon product from the catalog"
   const card = cirrus(home());
 
   assert.match(card, /<strong>Nova Cirrus<\/strong>/);
-  assert.match(card, /<span class="home-soon">Coming Soon<\/span>/);
+  assert.match(card, /<span class="status-pill neutral">Coming soon<\/span>/);
   assert.match(card, /<h3>Storage, your way\.<\/h3>/);
   assert.match(card, /Self-hostable object storage with a web dashboard\./);
   assert.match(card, /<span class="home-status">In development<\/span>/);
@@ -138,7 +138,7 @@ test("home: the Nova Cirrus card shows the coming-soon product from the catalog"
 // The launcher has no way to send a subscription: Notify Me opens the
 // product's novasuite page instead of promising a notification.
 test("home: Notify Me opens the Nova Cirrus page", () => {
-  assert.match(cirrus(home()), /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify Me<\/button>/);
+  assert.match(cirrus(home()), /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify me<\/button>/);
 });
 
 test("home: the Nova Cirrus card is left out when the catalog has no Nova Cirrus", () => {
@@ -166,12 +166,12 @@ test("home: Quick Launch shows each installed app as a launch card", () => {
   });
   const row = quickLaunch(html);
 
-  assert.match(row, /<h2>Quick Launch<\/h2>/);
+  assert.match(row, /<h2>Quick launch<\/h2>/);
   assert.deepEqual(launchSlugs(html), ["novapad", "novaproxy"]);
   const pad = row.slice(row.indexOf('data-slug="novapad"'), row.indexOf("</article>", row.indexOf('data-slug="novapad"')));
   assert.match(pad, /<svg class="app-icon" data-glyph="braces"/);
   assert.match(pad, /<span class="home-version mono">v1\.9\.2<\/span>/);
-  assert.match(pad, /<h3>NovaPad<\/h3>/);
+  assert.match(pad, /<h3 title="NovaPad">NovaPad<\/h3>/);
   assert.match(pad, /The editor\. A fast, modern text and code editor with live previews\./);
   assert.match(pad, /<button class="btn btn-primary" type="button" data-action="launch" data-slug="novapad"><svg class="icon" data-icon="play"[^>]*>.*?<\/svg>Launch<\/button>/);
   assert.doesNotMatch(row, /can&#39;t be detected|can't be detected|no launch data/);
@@ -239,7 +239,7 @@ test("home: on Windows What's New shows the two products with the newest Windows
   const html = home({ platform: "windows", releases });
 
   assert.deepEqual(releaseSlugs(html), ["nmtr", "novapdf"]);
-  assert.match(whatsNew(html), /2 Releases/);
+  assert.match(whatsNew(html), /2 releases/);
   assert.deepEqual(noteSlugs(html), ["nmtr", "novapdf", "lumia"]);
   assert.deepEqual(latestReleaseSlugs(catalog.products, { platform: "windows", releases }), ["nmtr", "novapdf", "lumia"]);
 });
@@ -342,7 +342,6 @@ test("home: the new parts take their colours from both themes", () => {
     ".home-version",
     ".home-note",
     ".home-cirrus",
-    ".home-soon",
     ".home-status",
     ".home-launch",
     ".home-open",

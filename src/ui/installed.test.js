@@ -137,7 +137,7 @@ test("shows the NovaQuire card as installed, with no Install button, for an exis
   const html = card(appsWithPrograms([program("NovaQuire", "0.3.0", "C:\\Apps\\NovaQuire")]), "novapdf");
 
   assert.match(html, /NovaQuire/);
-  assert.match(html, /class="status-pill installed"[^>]*>Installed · v0\.3\.0</);
+  assert.match(html, /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v0\.3\.0</);
   assert.doesNotMatch(html, /Available/);
   assert.doesNotMatch(html, /data-action="open-page"/);
 });
@@ -154,7 +154,7 @@ test("shows NovaFinder, NovaClipboard and NovaKey as installed on macOS from the
 
   const slugs = [...html.matchAll(/<article class="app-card[^"]*" data-slug="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(slugs.sort(), ["novaclipboard", "novafinder", "novakey"]);
-  assert.match(card(html, "novafinder"), /class="status-pill installed"[^>]*>Installed · v1\.2\.0</);
+  assert.match(card(html, "novafinder"), /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v1\.2\.0</);
 });
 
 test("lists NovaQuire under the Installed filter for an existing install", () => {

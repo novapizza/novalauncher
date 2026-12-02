@@ -79,8 +79,8 @@ test("findUpdates offers no update while either version is unknown", () => {
 });
 
 test("summary: counts the updates available", () => {
-  assert.match(page(), /<h1>2 Updates Available<\/h1>/);
-  assert.match(page({ installed: { novapad: INSTALLED.novapad } }), /<h1>1 Update Available<\/h1>/);
+  assert.match(page(), /<h1>2 updates available<\/h1>/);
+  assert.match(page({ installed: { novapad: INSTALLED.novapad } }), /<h1>1 update available<\/h1>/);
 });
 
 test("summary: says every installed app is up to date when no update is available", () => {
@@ -91,7 +91,7 @@ test("summary: says the check is still running before detection has finished, an
   const html = page({ checking: true });
 
   assert.match(html, /Checking for updates…/);
-  assert.match(html, /<h1>2 Updates Available<\/h1>/);
+  assert.match(html, /<h1>2 updates available<\/h1>/);
   assert.deepEqual(slugsIn(section(html, "pending")), ["novapad", "novagitx"]);
 });
 
@@ -129,7 +129,7 @@ test("summary: counts the active downloads", () => {
 });
 
 test("summary: offers Update All only while an update can be started", () => {
-  assert.match(page(), /<button class="btn btn-primary" type="button" data-action="update-all"><svg class="icon" data-icon="download-circle"[^>]*>.*?<\/svg>Update All<\/button>/);
+  assert.match(page(), /<button class="btn btn-primary" type="button" data-action="update-all"><svg class="icon" data-icon="download-circle"[^>]*>.*?<\/svg>Update all<\/button>/);
   assert.doesNotMatch(page({ installed: { nmtr: INSTALLED.nmtr } }), /update-all/);
   const running = { state: "downloading", percent: 1, update: true };
   assert.doesNotMatch(page({ installs: { novapad: running, novagitx: running } }), /update-all/);
@@ -165,7 +165,7 @@ test("pending updates: shows each out-of-date app with its installed and new ver
   assert.match(html, /2 ready/);
   assert.match(novapad, /<h3>NovaPad<\/h3>/);
   assert.match(novapad, /v1\.6\.18<\/span>[^]*v1\.7\.0<\/span>/);
-  assert.match(novapad, /<button class="btn btn-primary" type="button" data-action="update" data-slug="novapad"><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update<\/button>/);
+  assert.match(novapad, /<button class="btn btn-update" type="button" data-action="update" data-slug="novapad"><svg class="icon" data-icon="download"[^>]*>.*?<\/svg>Update<\/button>/);
 });
 
 test("pending updates: an update in progress moves to active downloads", () => {
@@ -179,7 +179,7 @@ test("pending updates: a failed update shows its message as text and offers Retr
   const html = section(page({ installs: { novapad: { state: "error", message: "signature <b>bad</b>", update: true } } }), "pending");
 
   assert.match(html, /class="install-status error" role="alert"[^>]*>Update failed: signature &lt;b&gt;bad&lt;\/b&gt;</);
-  assert.match(html, /<button class="btn btn-primary" type="button" data-action="update" data-slug="novapad"><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry<\/button>/);
+  assert.match(html, /<button class="btn btn-update" type="button" data-action="update" data-slug="novapad"><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry<\/button>/);
   assert.doesNotMatch(html, /<b>/);
 });
 
@@ -235,7 +235,7 @@ test("pending updates: an update that waits for the engine to start stays pendin
   const pending = section(html, "pending");
 
   assert.deepEqual(slugsIn(pending), ["novapad", "novagitx"]);
-  assert.match(pending, /<button class="btn btn-ghost" type="button" disabled>Queued<\/button>/);
+  assert.match(pending, /<button class="btn btn-update" type="button" disabled>Queued<\/button>/);
   assert.doesNotMatch(pending, /data-action="update" data-slug="novapad"/);
   assert.deepEqual(slugsIn(section(html, "active")), ["novapad"]);
   assert.match(html, /class="dl-chip">1 active download</);
@@ -247,7 +247,7 @@ test("active downloads: a queued update shows as starting, with an unknown progr
 
   assert.match(row, /<progress class="install-progress" max="100" aria-label="Updating NovaPad"><\/progress>/);
   assert.match(row, /class="install-status"[^>]*>Starting…</);
-  assert.match(row, /<button class="btn btn-ghost" type="button" disabled>Updating…<\/button>/);
+  assert.match(row, /<button class="btn btn-update" type="button" disabled aria-busy="true"><span class="spinner" aria-hidden="true"><\/span>Updating…<\/button>/);
   assert.doesNotMatch(row, /data-action=/);
 });
 
@@ -315,14 +315,14 @@ test("summary: Update All says Updating All… while updates run and none is lef
   const running = { state: "downloading", percent: 1, update: true };
   const html = page({ installs: { novapad: queued, novagitx: running } });
 
-  assert.match(html, /<button class="btn btn-ghost" type="button" disabled>Updating All…<\/button>/);
+  assert.match(html, /<button class="btn btn-primary" type="button" disabled aria-busy="true"><span class="spinner" aria-hidden="true"><\/span>Updating all…<\/button>/);
   assert.doesNotMatch(html, /data-action="update-all"/);
 });
 
 test("summary: Update All stays while an update can still be started, and says nothing once none runs", () => {
   const running = { state: "downloading", percent: 1, update: true };
 
-  assert.match(page({ installs: { novapad: running } }), /data-action="update-all"><svg class="icon" data-icon="download-circle"[^>]*>.*?<\/svg>Update All</);
+  assert.match(page({ installs: { novapad: running } }), /data-action="update-all"><svg class="icon" data-icon="download-circle"[^>]*>.*?<\/svg>Update all</);
   assert.doesNotMatch(page({ installs: { novapad: running } }), /Updating All/);
   assert.doesNotMatch(page({ installed: { nmtr: INSTALLED.nmtr } }), /Updating All/);
   assert.doesNotMatch(page({ installs: { lumia: { state: "downloading", percent: 1 } }, installed: { nmtr: INSTALLED.nmtr } }), /Updating All/);
@@ -524,7 +524,7 @@ test("active downloads: offers no Pause or Cancel once the download is over, as 
   for (const state of ["starting", "verifying", "installing"]) {
     const row = activeRow(section(page({ installs: { lumia: { state, percent: null } } }), "active"), "lumia");
     assert.doesNotMatch(row, /data-action=/, state);
-    assert.match(row, /<button class="btn btn-ghost" type="button" disabled>Installing…<\/button>/, state);
+    assert.match(row, /<button class="btn btn-primary" type="button" disabled aria-busy="true"><span class="spinner" aria-hidden="true"><\/span>Installing…<\/button>/, state);
   }
 });
 
@@ -547,7 +547,7 @@ test("pending updates: each card has a closed View Changelog button", () => {
 
   assert.match(
     card,
-    /<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="novagitx" aria-expanded="false"><svg class="icon" data-icon="list"[^>]*>.*?<\/svg>View Changelog<\/button>/,
+    /<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="novagitx" aria-expanded="false"><svg class="icon" data-icon="list"[^>]*>.*?<\/svg>View changelog<\/button>/,
   );
   assert.doesNotMatch(card, /dl-changelog/);
 });
@@ -555,7 +555,7 @@ test("pending updates: each card has a closed View Changelog button", () => {
 test("pending updates: an open changelog says it is loading until the release notes arrive", () => {
   const card = pendingCard(section(page({ changelogs: { novagitx: { open: true, state: "loading" } } }), "pending"), "novagitx");
 
-  assert.match(card, /aria-expanded="true"><svg class="icon" data-icon="list"[^>]*>.*?<\/svg>View Changelog</);
+  assert.match(card, /aria-expanded="true"><svg class="icon" data-icon="list"[^>]*>.*?<\/svg>View changelog</);
   assert.match(card, /<div class="dl-changelog"[^>]*><p class="dl-changelog-head">Release notes<\/p><p class="muted">Loading release notes…<\/p><\/div>/);
 });
 
@@ -742,10 +742,10 @@ test("renders novasuite text as text, never as HTML", () => {
 
 test("navigation: the sidebar opens the page and shows the number of updates on it", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-  const button = html.match(/<button class="nav-item" type="button" data-view="downloads">([\s\S]*?)<\/button>/);
+  const button = html.match(/<button class="nav-item" type="button" data-view="downloads"[^>]*>([\s\S]*?)<\/button>/);
 
-  assert.ok(button, "Downloads & Updates nav button exists");
-  assert.match(button[1], /Downloads &amp; Updates/);
+  assert.ok(button, "Downloads & updates nav button exists");
+  assert.match(button[1], /<span class="nav-label">Downloads &amp; updates<\/span>/);
   assert.match(button[1], /<span class="nav-badge" id="update-count" hidden><\/span>/);
 });
 

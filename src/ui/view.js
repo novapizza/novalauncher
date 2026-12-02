@@ -24,7 +24,6 @@ function esc(value) {
     .replaceAll("'", "&#39;");
 }
 
-const titleCase = (text) => text.replace(/\b\w/g, (c) => c.toUpperCase());
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isReleased = (p) => p.version.status !== "unreleased";
 
@@ -69,27 +68,21 @@ function renderIcon(p) {
   );
 }
 
-function status(p, versions) {
-  if (p.version.status === "unreleased") return ["In development", "muted"];
-  if (p.version.status === "unavailable") return ["Version unavailable", "muted"];
-  // Not installed: the Install button already says it can be installed, so
-  // the tag shows only what it adds, the latest version (none when unknown).
-  const latest = versions[p.slug];
-  return [latest ? `v${latest}` : "", "available"];
+function status(p) {
+  if (p.version.status === "unreleased") return "In development";
+  if (p.version.status === "unavailable") return "Version unavailable";
+  return "Available";
 }
 
-// Detected on this computer (installed.js): version and folder as the installer recorded them.
-function installedPill(app) {
-  const title = app.location ? ` title="${esc(`Installed in ${app.location}`)}"` : "";
-  return `<span class="status-pill installed"${title}>${esc(app.version ? `Installed · v${app.version}` : "Installed")}</span>`;
-}
+// Status tags (DESIGN.md, Tags): green Installed, blue Update, neutral Coming
+// soon. The version is shown beside them, not inside them.
+const installedTag = `<span class="status-pill installed">Installed</span>`;
+const updateTag = `<span class="status-pill update">Update</span>`;
+const comingSoonTag = `<span class="status-pill neutral">Coming soon</span>`;
 
-// The catalog has a newer version than the one installed: the pill names the
-// new one, the tooltip the installed one.
-function updatePill(app, latest) {
-  const installedText = `Installed v${app.version}${app.location ? ` in ${app.location}` : ""}`;
-  return `<span class="status-pill update" title="${esc(installedText)}">${esc(`Update · v${latest}`)}</span>`;
-}
+// A version under the tags; `title` is the tooltip (folder or old version).
+const cardVersion = (version, title, extra = "") =>
+  `<span class="card-version mono${extra}"${title ? ` title="${esc(title)}"` : ""}>v${esc(version)}</span>`;
 
 const INSTALL_STEPS = {
   starting: "Starting",
@@ -104,28 +97,35 @@ const shorten = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}�
 
 // How an install is worded and which button starts it: a first install, or an
 // update of an installed app (the same install engine runs for both).
-const INSTALL = { action: "install", style: "btn-tonal", doing: "Installing", done: "Installed", failed: "Install failed" };
+const INSTALL = { action: "install", style: "btn-primary", doing: "Installing", done: "Installed", failed: "Install failed" };
 const UPDATE = { action: "update", style: "btn-update", doing: "Updating", done: "Updated", failed: "Update failed" };
 
 // Install and Update download a release (the design's download icon); Retry passes "rotate".
 const installButton = (slug, label, verb = INSTALL, iconName = "download") =>
   `<button class="btn ${verb.style}" type="button" data-action="${verb.action}" data-slug="${esc(slug)}">${icon(iconName)}${label}</button>`;
 
-// Install state from install.js: the status line and the button that goes with it.
-function installAction(p, install, verb = INSTALL) {
-  if (install?.state === "done") return `<span class="install-status success" role="status">${verb.done}</span>`;
+// Install state from install.js, in two parts: what goes in the card's
+// progress block (bar and step, or the error) and its one action.
+function installParts(p, install, verb = INSTALL) {
+  if (install?.state === "done") return ["", `<span class="install-status success" role="status">${verb.done}</span>`];
   if (install?.state === "error") {
     const full = `${verb.failed}: ${install.message}`;
-    return (
-      `<span class="install-status error" role="alert" title="${esc(full)}">${verb.failed}: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>` +
-      installButton(p.slug, "Retry", verb, "rotate")
-    );
+    return [
+      `<span class="install-status error" role="alert" title="${esc(full)}">${verb.failed}: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>`,
+      installButton(p.slug, "Retry", verb, "rotate"),
+    ];
   }
-  if (isInProgress(install)) return progressBar(p, install, verb) + busyButton(verb);
-  return installButton(p.slug, "Install");
+  if (isInProgress(install)) return [progressBar(p, install, verb), busyButton(verb)];
+  return ["", installButton(p.slug, "Install")];
 }
 
-const busyButton = (verb) => `<button class="btn btn-ghost" type="button" disabled>${verb.doing}…</button>`;
+// Both parts in one place, for the Downloads & updates cards.
+const installAction = (p, install, verb = INSTALL) => installParts(p, install, verb).join("");
+
+// Loading: the variant's own button, a spinner for its icon and the -ing
+// label; disabled, so it cannot be pressed twice.
+const busyButton = (verb, label = `${verb.doing}…`) =>
+  `<button class="btn ${verb.style}" type="button" disabled aria-busy="true"><span class="spinner" aria-hidden="true"></span>${label}</button>`;
 
 // "14.2 MB / 21.0 MB", or "14.2 MB" when the size is unknown (NOV-103 bytes).
 function bytesText(install) {
@@ -174,41 +174,68 @@ export function findUpdates(products, versions, installed) {
   return products.filter((p) => isOutdated(p, versions, installed)).map((p) => p.slug);
 }
 
+// App card (DESIGN.md, App card): icon, name and tagline, tags over the
+// version beside them; the description; the progress block while installing;
+// platforms and the one action.
 function renderCard(p, versions, installed, installs, platform) {
   const app = own(installed, p.slug);
-  const [statusText, statusClass] = status(p, versions);
-  const badge = p.badge ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
+  const released = isReleased(p);
+  const latest = own(versions, p.slug);
+  const outdated = isOutdated(p, versions, installed);
+  const install = own(installs, p.slug);
+  const busy = isInProgress(install);
+  // A coming-soon app's tag says it; a catalog badge such as "Soon" would repeat it.
+  const badge = p.badge && released ? `<span class="chip chip-badge">${esc(p.badge)}</span>` : "";
   const noLaunch =
     p.launch.status === "missing" && !app
       ? `<span class="no-launch" title="${esc(NO_LAUNCH_DATA)}">No launch data</span>`
       : "";
-  const latest = own(versions, p.slug);
-  const outdated = isOutdated(p, versions, installed);
-  const install = own(installs, p.slug);
+  let tag = "";
+  let version = "";
+  let progress = "";
   let action = "";
-  if (!app) {
-    action = isReleased(p)
-      ? installAction(p, install)
-      : `<button class="btn btn-ghost" type="button" disabled>Coming soon</button>`;
-  } else if (install && installStateApplies(install, outdated)) {
-    // Worded by what the user started: a just-detected first install still says Installed.
-    action = installAction(p, install, install.update ? UPDATE : INSTALL);
-  } else if (outdated) {
-    action = installButton(p.slug, "Update", UPDATE);
-  } else if (canLaunch(p, platform)) {
-    action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button>`;
+  if (!released) {
+    tag = comingSoonTag;
+    action = notifyButton(p);
+  } else if (!app) {
+    [progress, action] = installParts(p, install);
+    if (latest) version = cardVersion(latest, busy ? "" : "Latest version");
+    else if (p.version.status === "unavailable") version = `<span class="card-version muted">${status(p)}</span>`;
+  } else {
+    const where = app.location ? `Installed in ${app.location}` : "";
+    if (install && installStateApplies(install, outdated)) {
+      // Worded by what the user started: a just-detected first install still says Installed.
+      [progress, action] = installParts(p, install, install.update ? UPDATE : INSTALL);
+    } else if (outdated) {
+      action = installButton(p.slug, "Update", UPDATE);
+    } else if (canLaunch(p, platform)) {
+      action = `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button>`;
+    }
+    if (busy && outdated) version = cardVersion(latest, "");
+    else if (outdated) {
+      tag = updateTag;
+      version = cardVersion(latest, `Installed v${app.version}${app.location ? ` in ${app.location}` : ""}`, " new");
+    } else if (!busy) {
+      tag = installedTag;
+      if (app.version) version = cardVersion(app.version, where);
+    }
   }
-  let statusPill = statusText ? `<span class="status-pill ${statusClass}">${esc(statusText)}</span>` : "";
-  if (app) statusPill = outdated ? updatePill(app, latest) : installedPill(app);
+  const meta = badge || tag || version ? `<div class="card-meta"><div class="pills">${badge}${tag}</div>${version}</div>` : "";
   return (
-    `<article class="app-card${isReleased(p) ? "" : " upcoming"}" data-slug="${esc(p.slug)}">` +
-    `<div class="card-top">${renderIcon(p)}<div class="pills">${badge}${statusPill}</div></div>` +
-    `<div class="card-body"><div class="card-title"><h3>${esc(p.name)}</h3><span class="blurb">${esc(p.blurb)}</span></div>` +
-    `<p class="short">${esc(p.short)}</p></div>` +
+    `<article class="app-card${released ? "" : " upcoming"}" data-slug="${esc(p.slug)}">` +
+    `<div class="card-top">${renderIcon(p)}<div class="card-title"><h3 title="${esc(p.name)}">${esc(p.name)}</h3>` +
+    `<span class="blurb" title="${esc(p.blurb)}">${esc(p.blurb)}</span></div>${meta}</div>` +
+    `<p class="short">${esc(p.short)}</p>` +
+    (progress ? `<div class="card-progress">${progress}</div>` : "") +
     `<div class="card-foot"><span class="platforms">${esc(p.platforms.map((x) => PLATFORM_SHORT[x] ?? x).join(" · "))}</span>${noLaunch}${action}</div>` +
     `</article>`
   );
 }
+
+// The launcher cannot send a subscription, so Notify me opens the app's
+// novasuite page. Secondary wherever it appears.
+const notifyButton = (p) =>
+  `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">${icon("bell")}Notify me</button>`;
 
 function matches(p, { filter, query }, installed) {
   const q = query.trim().toLowerCase();
@@ -233,7 +260,8 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
   const pills = [
     pill("all", "All", state.filter),
     pill("installed", "Installed", state.filter),
-    ...groups.map((g) => pill(g.id, titleCase(g.title), state.filter)),
+    ...groups.map((g) => pill(g.id, g.title, state.filter)),
+    `<span class="filter-sep" aria-hidden="true"></span>`,
     ...PLATFORM_FILTERS.map(([id, label]) => pill(id, label, state.filter)),
   ].join("");
 
@@ -243,7 +271,7 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
       if (cards.length === 0) return "";
       return (
         `<section class="app-section" data-group="${esc(g.id)}">` +
-        `<div class="section-head"><div><h2>${esc(g.title)}</h2><p class="muted">${esc(g.description)}</p></div>` +
+        `<div class="section-head"><div><h2>${esc(g.title)}</h2><p>${esc(g.description)}</p></div>` +
         `<span class="count">${plural(cards.length, "app")}</span></div>` +
         `<div class="card-grid">${cards.map((p) => renderCard(p, versions, installed, installs, platform)).join("")}</div></section>`
       );
@@ -259,7 +287,7 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
   }
 
   return (
-    `<section class="page-head"><div><h1>All Apps</h1><p class="lead">${esc(summaryLine(products))}</p></div></section>` +
+    `<section class="page-head"><div><h1>All apps</h1><p class="lead">${esc(summaryLine(products))}</p></div></section>` +
     `<div class="filter-bar" role="toolbar" aria-label="Filter apps">${pills}</div>` +
     sections +
     empty +
@@ -268,7 +296,7 @@ function renderApps({ snapshot, state, versions, installed = {}, installs = {}, 
 }
 
 function footer() {
-  return `<footer class="app-footer"><span>© 2026 Nova Suite · Open source · More tools at coding4pizza.com</span><span class="accent">Made by NOVAPIZZA</span></footer>`;
+  return `<footer class="app-footer"><span>© 2026 Nova Suite · Open source · More tools at coding4pizza.com</span><span>Made by NOVAPIZZA</span></footer>`;
 }
 
 // The two products the Home design's What's New card names (NOV-113).
@@ -314,13 +342,13 @@ function whatsNewCard(products, versions) {
       const version = latest ? `<span class="home-version mono">v${esc(latest)}</span>` : "";
       return (
         `<div class="home-release" data-slug="${esc(p.slug)}"><div class="home-release-top"><strong>${esc(p.name)}</strong>${badge}${version}</div>` +
-        `<p class="muted">${esc(p.blurb)} ${esc(p.short)}</p></div>`
+        `<p>${esc(p.blurb)} ${esc(p.short)}</p></div>`
       );
     })
     .join("");
   return (
-    `<aside class="home-news" aria-labelledby="home-news-title"><div class="home-news-head"><h2 id="home-news-title">What&#39;s New</h2>` +
-    `<span class="home-count">${plural(products.length, "Release")}</span></div>${items}</aside>`
+    `<aside class="home-news" aria-labelledby="home-news-title"><div class="home-news-head"><h2 id="home-news-title">What&#39;s new</h2>` +
+    `<span class="home-count">${plural(products.length, "release")}</span></div>${items}</aside>`
   );
 }
 
@@ -342,15 +370,12 @@ function releaseNote(p, { groups, versions, changelogs, releases, now }) {
   );
 }
 
-// The Nova Cirrus preview. The launcher cannot send a subscription, so
-// Notify Me opens the product's novasuite page.
-function comingSoonCard(p, versions) {
-  const [statusText] = status(p, versions);
+// The Nova Cirrus preview, with the same Notify me as its card.
+function comingSoonCard(p) {
   return (
     `<aside class="home-cirrus" data-slug="${esc(p.slug)}"><div class="home-cirrus-head">${renderIcon(p)}<strong>${esc(p.name)}</strong>` +
-    `<span class="home-soon">Coming Soon</span></div><h3>${esc(p.blurb)}</h3><p class="muted">${esc(p.short)}</p>` +
-    `<div class="home-cirrus-foot"><span class="home-status">${esc(statusText)}</span>` +
-    `<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">${icon("bell")}Notify Me</button></div></aside>`
+    `${comingSoonTag}</div><h3>${esc(p.blurb)}</h3><p>${esc(p.short)}</p>` +
+    `<div class="home-cirrus-foot"><span class="home-status">${esc(status(p))}</span>${notifyButton(p)}</div></aside>`
   );
 }
 
@@ -367,7 +392,7 @@ function quickLaunch(products, { installed, platform, checking }) {
       `<button class="btn btn-secondary" type="button" data-nav="apps">${icon("grid")}Browse all apps</button></div>`;
   }
   return (
-    `<section class="app-section" data-section="quick-launch"><div class="section-head"><h2>Quick Launch</h2></div>` +
+    `<section class="app-section" data-section="quick-launch"><div class="section-head"><h2>Quick launch</h2></div>` +
     `${row}</section>`
   );
 }
@@ -376,7 +401,7 @@ function launchCard(p, app) {
   const version = app.version ? `<span class="home-version mono">v${esc(app.version)}</span>` : "";
   return (
     `<article class="home-launch" data-slug="${esc(p.slug)}"><div class="card-top">${renderIcon(p)}${version}</div>` +
-    `<h3>${esc(p.name)}</h3><p class="muted">${esc(p.blurb)} ${esc(p.short)}</p>` +
+    `<h3 title="${esc(p.name)}">${esc(p.name)}</h3><p>${esc(p.blurb)} ${esc(p.short)}</p>` +
     `<button class="btn btn-primary" type="button" data-action="launch" data-slug="${esc(p.slug)}">${icon("play")}Launch</button></article>`
   );
 }
@@ -396,29 +421,27 @@ function renderHome({
   const featured = pickReleases(products, WHATS_NEW, WHATS_NEW.length, { platform, releases });
   const notes = latestReleaseSlugs(products, { platform, releases }).map((slug) => products.find((p) => p.slug === slug));
   const cirrus = products.find((p) => p.slug === COMING_SOON && !isReleased(p));
-  // A launcher opens on what can be launched: Quick Launch leads, the suite's
-  // introduction and news follow.
+  // A launcher opens on what can be launched: Quick launch leads, then what is
+  // new, and the suite's introduction closes the page as a short band.
   return (
+    `<h1 class="visually-hidden">Home</h1>` +
     quickLaunch(products, { installed, platform, checking }) +
-    `<section class="home-grid"><div class="hero"><span class="chip">Open source · Cross-platform</span>` +
-    `<h1>Small tools. <span class="accent">Rising stars.</span></h1>` +
-    `<p class="lead">Nova Suite is a family of desktop apps for developers and everyday work. Each one does a single job well.</p>` +
-    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">${icon("grid")}Explore the apps</button>` +
-    `<button class="btn btn-secondary" type="button" data-action="open-github">${icon("star")}Star on GitHub</button></div>` +
+    `<section class="app-section" data-section="home-releases"><div class="section-head"><h2>Recently updated</h2></div><div class="home-split">` +
+    `<div class="home-notes"><h3>Latest release notes</h3>${notes.map((p) => releaseNote(p, { groups, versions, changelogs, releases, now })).join("")}</div>` +
+    `<div class="home-side">${whatsNewCard(featured, versions)}${cirrus ? comingSoonCard(cirrus) : ""}</div></div></section>` +
+    `<section class="home-band"><div class="home-band-text"><h2>Small tools. Rising stars.</h2>` +
+    `<p>Nova Suite is a family of desktop apps for developers and everyday work. Each one does a single job well.</p></div>` +
     `<div class="hero-stats"><div><strong>${products.length}</strong> <span>apps</span></div>` +
     `<div><strong>${ready}</strong> <span>ready to download</span></div>` +
-    `<div><strong class="home-open">100%</strong> <span>open source</span></div></div></div>` +
-    whatsNewCard(featured, versions) +
-    `</section>` +
-    `<section class="app-section" data-section="home-releases"><div class="section-head"><h2>Recently Updated &amp; News</h2></div><div class="home-split">` +
-    `<div class="home-notes"><h3>Latest Release Notes</h3>${notes.map((p) => releaseNote(p, { groups, versions, changelogs, releases, now })).join("")}</div>` +
-    `${cirrus ? comingSoonCard(cirrus, versions) : ""}</div></section>` +
+    `<div><strong class="home-open">100%</strong> <span>open source</span></div></div>` +
+    `<div class="hero-actions"><button class="btn btn-primary" type="button" data-nav="apps">${icon("grid")}Explore the apps</button>` +
+    `<button class="btn btn-secondary" type="button" data-action="open-github">${icon("star")}Star on GitHub</button></div></section>` +
     footer()
   );
 }
 
-// The design's Update button is the filled accent one; the engine and its states are the card's.
-const PAGE_UPDATE = { ...UPDATE, style: "btn-primary" };
+// Updating one app is the Update variant here too; the engine and its states are the card's.
+const PAGE_UPDATE = UPDATE;
 
 const clock = (date) => [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
 
@@ -518,7 +541,7 @@ function bandwidth(installs) {
 
 // View Changelog and, while open, the release notes from changelog.js.
 function changelogButton(slug, changelog) {
-  return `<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="${esc(slug)}" aria-expanded="${Boolean(changelog?.open)}">${icon("list")}View Changelog</button>`;
+  return `<button class="btn btn-secondary" type="button" data-action="changelog" data-slug="${esc(slug)}" aria-expanded="${Boolean(changelog?.open)}">${icon("list")}View changelog</button>`;
 }
 
 function changelogPanel(changelog) {
@@ -588,14 +611,14 @@ function renderDownloads({
   const current = snapshot.products.filter((p) => own(installed, p.slug) && !updates.has(p.slug));
 
   let title = "All apps up to date";
-  if (updates.size) title = `${plural(updates.size, "Update")} Available`;
+  if (updates.size) title = `${plural(updates.size, "update")} available`;
   const activeChip = running.length ? `<span class="dl-chip">${plural(running.length, "active download")}</span>` : "";
   let checked = "";
   if (checking) checked = " Checking for updates…";
   else if (checkedAt) checked = ` ${checkFailed ? "Last check failed" : "Last checked"} <span class="mono">${clock(checkedAt)}</span>`;
   let updateAll = "";
-  if (startable.length) updateAll = `<button class="btn btn-primary" type="button" data-action="update-all">${icon("download-circle")}Update All</button>`;
-  else if (updating) updateAll = `<button class="btn btn-ghost" type="button" disabled>Updating All…</button>`;
+  if (startable.length) updateAll = `<button class="btn btn-primary" type="button" data-action="update-all">${icon("download-circle")}Update all</button>`;
+  else if (updating) updateAll = busyButton({ style: "btn-primary" }, "Updating all…");
   const summary =
     `<section class="dl-summary"><div class="dl-summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v10m-4-4l4 4 4-4M5 19h14" /></svg></div>` +
     `<div class="dl-summary-text"><div class="dl-title-row"><h1>${title}</h1>${activeChip}</div>` +
@@ -603,7 +626,7 @@ function renderDownloads({
 
   const activeRows = running.map((p) => activeRow(p, installs[p.slug], own(versions, p.slug), platform)).join("");
   const active =
-    `<section class="app-section" data-section="active">${sectionHead("Active Downloads", bandwidth(running.map((p) => installs[p.slug])))}` +
+    `<section class="app-section" data-section="active">${sectionHead("Active downloads", bandwidth(running.map((p) => installs[p.slug])))}` +
     (activeRows ? `<div class="dl-list">${activeRows}</div>` : `<div class="empty-state">Nothing is downloading.</div>`) +
     `</section>`;
 
@@ -611,7 +634,7 @@ function renderDownloads({
     .map((p) => {
       const install = own(installs, p.slug);
       let action = installButton(p.slug, "Update", PAGE_UPDATE);
-      if (isQueued(p)) action = `<button class="btn btn-ghost" type="button" disabled>Queued</button>`;
+      if (isQueued(p)) action = `<button class="btn ${PAGE_UPDATE.style}" type="button" disabled>Queued</button>`;
       else if (install && installStateApplies(install, true)) action = installAction(p, install, install.update ? PAGE_UPDATE : INSTALL);
       const release = own(releases, p.slug) ?? {};
       const size = release.size ? `<span class="dl-size">${sizeText(release.size)}</span>` : "";
@@ -627,7 +650,7 @@ function renderDownloads({
     })
     .join("");
   const pendingSection =
-    `<section class="app-section" data-section="pending">${sectionHead("Pending Updates", `${startable.length} ready`)}` +
+    `<section class="app-section" data-section="pending">${sectionHead("Pending updates", `${startable.length} ready`)}` +
     (pendingCards ? `<div class="dl-grid">${pendingCards}</div>` : `<div class="empty-state">Every installed app is up to date.</div>`) +
     `</section>`;
 
@@ -646,7 +669,7 @@ function renderDownloads({
   const verifiedCount = current.filter(isVerified).length;
   const currentCount = verifiedCount ? `${plural(verifiedCount, "app")} verified` : plural(current.length, "app");
   const currentSection =
-    `<section class="app-section" data-section="current">${sectionHead("Installed &amp; Up-to-Date", currentCount)}` +
+    `<section class="app-section" data-section="current">${sectionHead("Installed &amp; up to date", currentCount)}` +
     (currentRows
       ? `<div class="row-grid">${currentRows}</div>`
       : `<div class="empty-state">No installed Nova apps were found on this computer. ` +
@@ -659,7 +682,7 @@ function renderDownloads({
 // The News & Changelog page (NOV-116, Stitch nova_suite_launcher_news_changelog).
 // Its tabs use data-news-filter, so they never change the All Apps filter.
 const NEWS_TABS = [
-  ["all", "All News"],
+  ["all", "All news"],
   ["releases", "Releases"],
   ["roadmap", "Roadmap"],
 ];
@@ -705,13 +728,12 @@ function newsRepoCard(p, state) {
   return `<article class="news-repo" data-slug="${esc(p.slug)}">${newsCardHead(p, "", esc(p.blurb))}${body}</article>`;
 }
 
-// A coming-soon app. The launcher cannot send a subscription, so Notify Me
-// opens the app's novasuite page, as on Home.
+// A coming-soon app, with the same Notify me as its card.
 function newsFeature(p) {
   return (
-    `<section class="news-feature" data-slug="${esc(p.slug)}"><div class="news-title"><span class="home-soon">Coming Soon</span><span class="chip">Roadmap</span></div>` +
-    `<h2>${esc(p.name)}</h2><p class="news-lead">${esc(p.blurb)}</p><p class="muted">${esc(p.short)}</p>` +
-    `<div><button class="btn btn-primary" type="button" data-action="open-page" data-slug="${esc(p.slug)}" title="${esc(`Opens the ${p.name} page on novasuite`)}">${icon("bell")}Notify Me</button></div></section>`
+    `<section class="news-feature" data-slug="${esc(p.slug)}"><div class="news-title">${comingSoonTag}<span class="chip">Roadmap</span></div>` +
+    `<h2>${esc(p.name)}</h2><p class="news-lead">${esc(p.blurb)}</p><p>${esc(p.short)}</p>` +
+    `<div>${notifyButton(p)}</div></section>`
   );
 }
 
@@ -727,14 +749,14 @@ function renderNews({ snapshot, state = {}, news = {}, now = new Date() }) {
     filter === "roadmap" ? "" : feed.map((item) => newsReleaseCard(item, now)).join("") + pending.map((p) => newsRepoCard(p, own(news, p.slug))).join("");
   const roadmap = filter === "releases" ? "" : products.filter((p) => !isReleased(p)).map(newsFeature).join("");
   const side =
-    `<aside class="news-side"><div class="news-panel"><span class="eyebrow">Release Velocity</span>` +
+    `<aside class="news-side"><div class="news-panel"><h3>Release velocity</h3>` +
     `<p><strong class="news-big">${shippedWithin(news, 30, now)}</strong> <span class="muted">shipped builds in 30 days</span></p></div>` +
-    `<div class="news-panel"><span class="eyebrow">Suite Snapshot</span><div class="news-stats">` +
+    `<div class="news-panel"><h3>Suite snapshot</h3><div class="news-stats">` +
     `<div><strong>${products.length}</strong><span>Apps</span></div><div><strong class="accent">${ready}</strong><span>Ready</span></div></div>` +
-    `<p class="muted">Releases are read from the novapizza organisation on GitHub.</p></div></aside>`;
+    `<p>Releases are read from the novapizza organisation on GitHub.</p></div></aside>`;
   return (
-    `<section class="news-head"><div><h1>News &amp; Changelog</h1>` +
-    `<p class="muted">Release notes and roadmap milestones across all ${products.length} Nova Suite apps.</p></div>` +
+    `<section class="news-head"><div><h1>News &amp; changelog</h1>` +
+    `<p>Release notes and roadmap milestones across all ${products.length} Nova Suite apps.</p></div>` +
     `<div class="filter-bar" role="toolbar" aria-label="Filter news">${NEWS_TABS.map((tab) => newsTab(tab, filter)).join("")}</div></section>` +
     roadmap +
     `<div class="news-grid"><div class="news-feed">${releases}</div>${side}</div>` +

@@ -199,12 +199,12 @@ function repoCard(html, slug) {
 test("news page: the header counts the apps and offers the All, Releases and Roadmap tabs", () => {
   const html = news({ state: { filter: "all", query: "", newsFilter: "releases" } });
 
-  assert.match(html, /<h1>News &amp; Changelog<\/h1>/);
+  assert.match(html, /<h1>News &amp; changelog<\/h1>/);
   assert.match(html, /Release notes and roadmap milestones across all 5 Nova Suite apps\./);
   assert.deepEqual(
     [...html.matchAll(/<button class="filter-pill" type="button" data-news-filter="(\w+)" aria-pressed="(true|false)">([^<]+)<\/button>/g)].map((m) => m.slice(1)),
     [
-      ["all", "false", "All News"],
+      ["all", "false", "All news"],
       ["releases", "true", "Releases"],
       ["roadmap", "false", "Roadmap"],
     ],
@@ -314,12 +314,12 @@ test("news page: the roadmap card shows the coming-soon app, and Notify Me opens
   assert.notEqual(start, -1, "roadmap card rendered");
   const feature = html.slice(start, html.indexOf("</section>", start));
 
-  assert.match(feature, /<span class="home-soon">Coming Soon<\/span>/);
+  assert.match(feature, /<span class="status-pill neutral">Coming soon<\/span>/);
   assert.match(feature, /<span class="chip">Roadmap<\/span>/);
   assert.match(feature, /<h2>Nova Cirrus<\/h2>/);
   assert.match(feature, /Storage, your way\./);
   assert.match(feature, /Self-hostable object storage\./);
-  assert.match(feature, /<button class="btn btn-primary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify Me<\/button>/);
+  assert.match(feature, /<button class="btn btn-secondary" type="button" data-action="open-page" data-slug="cirrus"[^>]*><svg class="icon" data-icon="bell"[^>]*>.*?<\/svg>Notify me<\/button>/);
 });
 
 test("news page: the Releases tab hides the roadmap and the Roadmap tab hides the releases", () => {
