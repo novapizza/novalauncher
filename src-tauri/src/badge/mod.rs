@@ -35,3 +35,31 @@ pub fn overlay_image(count: u32, rgba: Option<Vec<u8>>, size: u32) -> Result<Opt
     }
     Ok(Some(Image::new_owned(rgba, size, size)))
 }
+
+/// The tray icon for the same count (Windows): a window hidden in the tray has
+/// no taskbar button, so the overlay is also drawn on the tray icon. `base` is
+/// the app icon; `badge` (the overlay, none at zero) is scaled to cover its
+/// bottom-right 5/8 and blended over it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn tray_icon(base: &Image<'_>, badge: Option<&Image<'_>>) -> Image<'static> {
+    let (width, height) = (base.width(), base.height());
+    let mut rgba = base.rgba().to_vec();
+    if let Some(badge) = badge.filter(|badge| badge.width() > 0 && badge.height() > 0) {
+        let side = width.min(height) * 5 / 8;
+        for y in 0..side {
+            for x in 0..side {
+                // Nearest overlay pixel for this icon pixel.
+                let from = (((y * badge.height() / side) * badge.width() + x * badge.width() / side) * 4) as usize;
+                let to = (((height - side + y) * width + width - side + x) * 4) as usize;
+                let alpha = u32::from(badge.rgba()[from + 3]);
+                for channel in 0..4 {
+                    let over = if channel == 3 { 255 } else { u32::from(badge.rgba()[from + channel]) };
+                    let under = u32::from(rgba[to + channel]);
+                    // Source over, rounded: alpha 255 takes the badge, 0 keeps the icon.
+                    rgba[to + channel] = ((over * alpha + under * (255 - alpha) + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    Image::new_owned(rgba, width, height)
+}

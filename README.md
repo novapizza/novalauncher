@@ -669,9 +669,10 @@ icon (NOV-149):
   again each time the window gets focus or becomes visible. A count already
   shown is not sent again.
 - **Hidden in the tray.** On macOS the Dock icon stays, so the badge stays
-  visible. On Windows the overlay belongs to the window's taskbar button;
-  whether that button, and so the badge, shows while the window is hidden
-  in the tray has not been checked on screen yet.
+  visible. On Windows the overlay belongs to the window's taskbar button,
+  which a window hidden in the tray does not have, so the same disc is also
+  drawn on the bottom-right of the tray icon; at zero the tray icon is the
+  plain app icon again. The tray's menu and clicks are unchanged.
 
 ## Auto-update
 

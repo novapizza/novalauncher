@@ -373,12 +373,23 @@ fn first_paint(window: tauri::WebviewWindow) {
 /// the overlay the webview drew (`size` × `size` RGBA bytes, none at zero);
 /// on macOS the Dock draws the count itself. A count of 0 clears the badge.
 /// Rejects with a message when the picture is missing or the wrong size.
+/// On Windows the tray icon gets the same badge, as a window hidden in the
+/// tray has no taskbar button to show the overlay on.
 #[tauri::command]
 fn set_update_badge(window: tauri::WebviewWindow, count: u32, icon: Option<Vec<u8>>, size: u32) -> Result<(), String> {
     #[cfg(windows)]
-    window
-        .set_overlay_icon(badge::overlay_image(count, icon, size)?)
-        .map_err(|error| format!("could not set the taskbar badge: {error}"))?;
+    {
+        use tauri::Manager;
+        let overlay = badge::overlay_image(count, icon, size)?;
+        let app = window.app_handle();
+        if let (Some(tray), Some(app_icon)) = (app.tray_by_id(TRAY_ID), app.default_window_icon()) {
+            tray.set_icon(Some(badge::tray_icon(app_icon, overlay.as_ref())))
+                .map_err(|error| format!("could not set the tray badge: {error}"))?;
+        }
+        window
+            .set_overlay_icon(overlay)
+            .map_err(|error| format!("could not set the taskbar badge: {error}"))?;
+    }
     #[cfg(target_os = "macos")]
     {
         let _ = (icon, size); // The Dock draws the count itself.
@@ -392,6 +403,8 @@ fn set_update_badge(window: tauri::WebviewWindow, count: u32, icon: Option<Vec<u
 }
 
 const MAIN_WINDOW: &str = "main";
+/// Id of the tray icon, to find it again for the update badge.
+const TRAY_ID: &str = "main";
 
 /// Shows the hidden (or minimised) window again and brings it to the front.
 fn show_main_window(app: &tauri::AppHandle) {
@@ -441,7 +454,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show Nova Suite", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
-    let mut tray = TrayIconBuilder::new()
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Nova Suite")
         .menu(&menu)
         .show_menu_on_left_click(false)
