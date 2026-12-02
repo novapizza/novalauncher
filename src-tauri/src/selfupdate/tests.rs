@@ -381,6 +381,24 @@ fn a_failed_install_ends_in_an_error_and_keeps_the_update() {
     assert_eq!(machine.begin_install(false).unwrap(), (NEW, Some(vec![1, 2, 3])));
 }
 
+#[test]
+fn a_download_after_a_failed_install_is_ready_again_without_downloading() {
+    let mut machine = downloaded();
+    let (offer, bytes) = machine.begin_install(false).unwrap();
+    machine.install_failed(offer, bytes, "the installer could not start".into());
+    assert_eq!(machine.begin_download().unwrap(), None);
+    assert_eq!(machine.state(), &State::Ready { version: "0.2.0".into() });
+}
+
+#[test]
+fn a_download_after_a_failed_recheck_is_ready_again_without_downloading() {
+    let mut machine = downloaded();
+    assert!(machine.begin_check());
+    machine.finish_check(Err("offline".into()));
+    assert_eq!(machine.begin_download().unwrap(), None);
+    assert_eq!(machine.state(), &State::Ready { version: "0.2.0".into() });
+}
+
 // --- what the UI receives ---
 
 #[test]
