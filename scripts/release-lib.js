@@ -42,7 +42,7 @@ export function releaseBuildConfig({ feedUrl, pubkey }) {
   };
 }
 
-// The base URL the packages are served from: the folder of the feed URL. The
+// The base URL the packages are served from: the feed URL's host. The
 // workflow passes it to write-update-feed.mjs, so the feed and its packages
 // come from one secret and cannot point at different places.
 export function feedBaseUrl(feedUrl) {
@@ -58,10 +58,14 @@ function required(name, value) {
 
 // The feed lives at <base URL>/latest.json with the packages next to it
 // (NOV-161, README "Feed location and format"), and the app refuses any feed
-// that is not HTTPS.
+// that is not HTTPS. The workflow uploads to the bucket root, so the base URL
+// must be the host alone: a feed under a folder would never be served.
 function checkedFeedUrl(feedUrl) {
   const url = required("NOVALAUNCHER_UPDATE_FEED_URL", feedUrl);
   if (!url.startsWith("https://")) throw new Error(`NOVALAUNCHER_UPDATE_FEED_URL must be an https URL, not ${url}.`);
   if (!url.endsWith("/latest.json")) throw new Error(`NOVALAUNCHER_UPDATE_FEED_URL must end with /latest.json, not ${url}.`);
+  if (!/^https:\/\/[^/?#]+\/latest\.json$/.test(url)) {
+    throw new Error(`NOVALAUNCHER_UPDATE_FEED_URL must be at the root of its host (https://<host>/latest.json), not ${url}.`);
+  }
   return url;
 }

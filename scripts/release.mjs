@@ -8,8 +8,8 @@
 //     Writes the config a release build merges over tauri.conf.json, from
 //     NOVALAUNCHER_UPDATE_FEED_URL and NOVALAUNCHER_UPDATER_PUBKEY.
 //   node scripts/release.mjs base-url
-//     Prints the base URL the packages are served from (the folder of
-//     NOVALAUNCHER_UPDATE_FEED_URL).
+//     Prints the base URL the packages are served from (the host of
+//     NOVALAUNCHER_UPDATE_FEED_URL, which must be https://<host>/latest.json).
 //
 // Never prints a secret. Exits 1 with a message on any error.
 import { readFileSync, writeFileSync } from "node:fs";

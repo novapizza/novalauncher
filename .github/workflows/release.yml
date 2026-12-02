@@ -119,7 +119,8 @@ jobs:
             fi
           done
           [ "$missing" = 0 ]
-          # The feed URL must be https://<base URL>/latest.json (NOV-161).
+          # The feed URL must be https://<host>/latest.json: NOV-161's
+          # <base URL>/latest.json, with files at the bucket root.
           node scripts/release.mjs base-url > /dev/null
 
   build-windows:
@@ -251,24 +252,15 @@ jobs:
           done
           ls -l dist
 
-      - name: Upload to R2
-        shell: bash
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RELEASES_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASES_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          # R2 rejects the default CRC checksums newer AWS CLI versions send.
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          R2_RELEASES_ACCOUNT_ID: ${{ secrets.R2_RELEASES_ACCOUNT_ID }}
-          R2_RELEASES_BUCKET: ${{ secrets.R2_RELEASES_BUCKET }}
-        # Not cached as immutable: publishing a tag again (manual run) rebuilds
-        # the package and its .sig under the same names. Caches revalidate
-        # instead, so the package always matches the signature in latest.json.
-        run: |
-          aws s3 cp dist/ "s3://$R2_RELEASES_BUCKET/" --recursive \
-            --endpoint-url "https://$R2_RELEASES_ACCOUNT_ID.r2.cloudflarestorage.com" \
-            --cache-control "no-cache, must-revalidate" --no-progress
+      # Not uploaded to R2 here: publish-feed uploads every package only once
+      # both builds succeeded, so a failed build never changes the bucket.
+      - name: Keep the installer for publish-feed
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
 
   build-macos:
     name: Build macOS (universal .app and .dmg)
@@ -360,25 +352,19 @@ jobs:
           cp "$bundle/dmg/NovaLauncher_${VERSION}_universal.dmg" dist/
           ls -l dist
 
-      - name: Upload to R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RELEASES_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASES_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          R2_RELEASES_ACCOUNT_ID: ${{ secrets.R2_RELEASES_ACCOUNT_ID }}
-          R2_RELEASES_BUCKET: ${{ secrets.R2_RELEASES_BUCKET }}
-        # Revalidated, not immutable: see the Windows upload step.
-        run: |
-          aws s3 cp dist/ "s3://$R2_RELEASES_BUCKET/" --recursive \
-            --endpoint-url "https://$R2_RELEASES_ACCOUNT_ID.r2.cloudflarestorage.com" \
-            --cache-control "no-cache, must-revalidate" --no-progress
+      # Not uploaded to R2 here: see the Windows build.
+      - name: Keep the packages for publish-feed
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
 
-  # Last, and only after both builds uploaded: the feed must never name a
-  # package that is not in the bucket yet.
+  # The only job that writes to R2, and only after both builds succeeded: a
+  # failed build leaves the bucket and latest.json as they were.
   publish-feed:
-    name: Publish latest.json to R2
+    name: Publish packages and latest.json to R2
     needs: [check, build-windows, build-macos]
     runs-on: ubuntu-latest
     env:
@@ -386,6 +372,7 @@ jobs:
       AWS_ACCESS_KEY_ID: ${{ secrets.R2_RELEASES_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASES_SECRET_ACCESS_KEY }}
       AWS_DEFAULT_REGION: auto
+      # R2 rejects the default CRC checksums newer AWS CLI versions send.
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       R2_RELEASES_ACCOUNT_ID: ${{ secrets.R2_RELEASES_ACCOUNT_ID }}
@@ -399,27 +386,47 @@ jobs:
         with:
           node-version: '22'
 
-      # write-update-feed.mjs reads each package's signature from <package>.sig.
-      - name: Fetch the signatures and check the packages are in R2
-        run: |
-          ENDPOINT="https://$R2_RELEASES_ACCOUNT_ID.r2.cloudflarestorage.com"
-          mkdir -p packages
-          for file in "NovaLauncher_${VERSION}_x64-setup.exe" "NovaLauncher_${VERSION}_universal.app.tar.gz"; do
-            aws s3api head-object --bucket "$R2_RELEASES_BUCKET" --key "$file" --endpoint-url "$ENDPOINT" > /dev/null
-            aws s3 cp "s3://$R2_RELEASES_BUCKET/$file.sig" "packages/$file.sig" --endpoint-url "$ENDPOINT" --no-progress
-          done
+      - name: Download the packages of both builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
 
+      - name: Check every package and signature is there
+        run: |
+          for f in "NovaLauncher_${VERSION}_x64-setup.exe" "NovaLauncher_${VERSION}_x64-setup.exe.sig" \
+            "NovaLauncher_${VERSION}_universal.app.tar.gz" "NovaLauncher_${VERSION}_universal.app.tar.gz.sig" \
+            "NovaLauncher_${VERSION}_universal.dmg"; do
+            if [ ! -f "dist/$f" ]; then
+              echo "::error::the builds made no $f"
+              ls -l dist || true
+              exit 1
+            fi
+          done
+          ls -l dist
+
+      # write-update-feed.mjs reads each package's signature from <package>.sig.
       - name: Write latest.json
         env:
           NOVALAUNCHER_UPDATE_FEED_URL: ${{ secrets.NOVALAUNCHER_UPDATE_FEED_URL }}
         run: |
           base_url=$(node scripts/release.mjs base-url)
           node scripts/write-update-feed.mjs --tag "$TAG" --base-url "$base_url" \
-            --windows "packages/NovaLauncher_${VERSION}_x64-setup.exe" \
-            --macos "packages/NovaLauncher_${VERSION}_universal.app.tar.gz" \
+            --windows "dist/NovaLauncher_${VERSION}_x64-setup.exe" \
+            --macos "dist/NovaLauncher_${VERSION}_universal.app.tar.gz" \
             --out latest.json
 
-      # Uncached: the only key whose content changes from release to release.
+      # Before the feed, so latest.json never names a package not in the bucket.
+      # Not cached as immutable: publishing a tag again (manual run) rebuilds
+      # the packages and their .sig under the same names, so caches revalidate.
+      - name: Upload the packages to R2
+        run: |
+          aws s3 cp dist/ "s3://$R2_RELEASES_BUCKET/" --recursive \
+            --endpoint-url "https://$R2_RELEASES_ACCOUNT_ID.r2.cloudflarestorage.com" \
+            --cache-control "no-cache, must-revalidate" --no-progress
+
+      # Last. Uncached: the only key whose content changes from release to release.
       - name: Publish latest.json to R2
         run: |
           aws s3 cp latest.json "s3://$R2_RELEASES_BUCKET/latest.json" \

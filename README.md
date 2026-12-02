@@ -929,8 +929,14 @@ To build and publish an existing tag again, run the workflow by hand
 packages and replaces them, their `.sig` files and `latest.json` under the
 same names. A rebuild has new bytes and a new signature, so the packages
 are served with `Cache-Control: no-cache, must-revalidate` like the feed:
-a cache always checks with R2 before serving one, and a package never
-mismatches the signature in `latest.json`.
+a cache always checks with R2 before serving one. Nothing in the bucket
+changes unless both builds succeed. Between the package upload and the
+`latest.json` upload, a few seconds at the end of **publish-feed**, the
+bucket serves the rebuilt packages while the feed still has the old
+signatures; an installed copy that downloads in that window fails the
+signature check, says so, and gets the update at its next check. If
+**publish-feed** itself fails after uploading packages, run it again
+(**Re-run failed jobs**) before anything else.
 
 ### What the workflow does
 
@@ -940,7 +946,8 @@ mismatches the signature in `latest.json`.
      its version from the tag and the app reports `tauri.conf.json`'s, so
      a difference would offer the same update on every check;
    - a secret below is not set (each missing one is named);
-   - `NOVALAUNCHER_UPDATE_FEED_URL` is not `https://…/latest.json`.
+   - `NOVALAUNCHER_UPDATE_FEED_URL` is not `https://<host>/latest.json`
+     (a feed under a folder is refused: see "Where the files land in R2").
 2. **build-windows** and **build-macos**, in parallel:
    - Install the Tauri CLI (`cargo install tauri-cli --version 2.12.6`).
    - Build with `cargo tauri build`, merging a release config over
@@ -955,15 +962,16 @@ mismatches the signature in `latest.json`.
      installs. The bundler names the updater package
      `NovaLauncher.app.tar.gz`; the workflow renames it to
      `NovaLauncher_<version>_universal.app.tar.gz`, as the feed expects.
-   - Upload the files to the root of the R2 bucket with
-     `Cache-Control: no-cache, must-revalidate`. They are not cached as
-     immutable, because publishing a tag again rebuilds them under the same
-     names (see below).
-3. **publish-feed**, only after both builds uploaded: checks that both
-   packages are in the bucket, downloads their `.sig` files, writes
-   `latest.json` with `scripts/write-update-feed.mjs`, and uploads it last
-   with `Cache-Control: no-cache, must-revalidate`. If any build fails, the
-   feed is not changed and installed copies keep the previous release.
+   - Keep the files as run artifacts (`release-windows`, `release-macos`,
+     7 days) for **publish-feed**. The build jobs do not write to R2.
+3. **publish-feed**, only after both builds succeeded: downloads both run
+   artifacts, checks every package and `.sig` is there, writes
+   `latest.json` with `scripts/write-update-feed.mjs`, uploads the packages
+   to the root of the R2 bucket, and uploads `latest.json` last. All of
+   them get `Cache-Control: no-cache, must-revalidate`; the packages are
+   not cached as immutable, because publishing a tag again rebuilds them
+   under the same names (see above). If any build fails, nothing in the
+   bucket changes and installed copies keep the previous release.
 
 The code in `scripts/release.mjs` is in `scripts/release-lib.js`, tested in
 `release-lib.test.js`.
@@ -980,11 +988,12 @@ S3-compatible endpoint `https://<R2_RELEASES_ACCOUNT_ID>.r2.cloudflarestorage.co
 | `NovaLauncher_<version>_universal.app.tar.gz` (and `.sig`) | macOS update package |
 | `NovaLauncher_<version>_universal.dmg` | macOS installer for a first install |
 
-The packages are served from the folder of the feed URL: for
+The packages are served from the host of the feed URL: for
 `NOVALAUNCHER_UPDATE_FEED_URL=https://<public URL>/latest.json` the feed
 lists `https://<public URL>/NovaLauncher_<version>_…`. So the feed URL must
 be the bucket's public URL (r2.dev or a custom domain) at its root, followed
-by `/latest.json`.
+by `/latest.json`. The check job refuses any other path, such as
+`https://<public URL>/launcher/latest.json`.
 
 ### Secrets to set
 
@@ -1024,7 +1033,7 @@ that fits it:
 
 - **Bucket layout.** All files at the bucket root, like NovaQuire's bucket.
   The feed URL must therefore be the bucket's public root plus
-  `/latest.json`; a feed under a sub-folder is not supported.
+  `/latest.json`; a feed under a sub-folder is refused by the check job.
 - **Secrets setup.** Plain repository secrets, with no GitHub environment
   (NovaQuire uses a `Production` environment).
 - **macOS `.dmg`.** Built and uploaded for first installs; nothing links to
