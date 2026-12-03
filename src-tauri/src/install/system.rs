@@ -303,10 +303,16 @@ impl System for RealSystem {
     }
 
     fn mac_app_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs = vec![PathBuf::from("/Applications")];
-        dirs.extend(std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications")));
-        dirs
+        mac_app_folders(std::env::var_os("HOME").as_deref())
     }
+}
+
+/// The Applications folders an app is installed in, first writable wins:
+/// for all users, then this user's under `home` (`$HOME`).
+pub fn mac_app_folders(home: Option<&OsStr>) -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/Applications")];
+    dirs.extend(home.map(|home| PathBuf::from(home).join("Applications")));
+    dirs
 }
 
 /// Authenticode with WinVerifyTrust, then the signer's name from the
