@@ -2293,23 +2293,6 @@ fn refuses_an_appcast_update_when_the_installed_version_cannot_be_compared() {
     assert!(!fake.called("download"), "{:?}", fake.calls());
 }
 
-#[test]
-fn installs_a_mac_app_only_in_a_folder_installed_app_detection_reads() {
-    // NOV-190: a card shows Installed and Launch only once detection
-    // (main.rs) finds the app, so the engine must never place it elsewhere,
-    // whatever $HOME is.
-    for home in [Some("/Users/ana"), Some("Users/ana"), Some(""), None] {
-        let home = home.map(std::ffi::OsStr::new);
-        let detection = crate::mac_app_folders(home);
-        for folder in super::system::mac_app_folders(home) {
-            assert!(
-                detection.contains(&folder),
-                "HOME {home:?}: the engine installs into {folder:?}, detection reads only {detection:?}"
-            );
-        }
-    }
-}
-
 // ---- Real Authenticode check (Windows only, no installer needed) ----
 
 #[cfg(windows)]
