@@ -36,12 +36,14 @@
 //!   Sent each time the whole percent changes, and at least every half
 //!   second while bytes arrive.
 //! - `"paused"`: the install holds until `resume_install` or `cancel_install`.
-//! - `"verifying"`: the hash check; on Windows also the Authenticode check
-//!   (of the installer, or of the exe inside a zip).
+//! - `"verifying"`: the hash check (for a Sparkle appcast: the length and
+//!   the Ed25519 `sparkle:edSignature`); on Windows also the Authenticode
+//!   check (of the installer, or of the exe inside a zip).
 //! - `"installing"`: the silent installer, the unzip or the copy runs. On
-//!   macOS the code-signature check (codesign, Team ID, bundle id, spctl)
-//!   runs in this state, on the staged copy of the app, so that what is
-//!   checked is what lands; a failed check there ends in `"error"`.
+//!   macOS the code-signature check (codesign with a Team ID requirement,
+//!   Team ID, bundle id, spctl, and for an appcast the app's version) runs
+//!   in this state, on the staged copy of the app, so that what is checked
+//!   is what lands; a failed check there ends in `"error"`.
 //! - `"done"`: installed.
 //! - `"cancelled"`: stopped by `cancel_install`; the download was deleted.
 //! - `"error"` with `message`: text that can be shown to the user.
@@ -80,6 +82,11 @@
 //!   becomes part of a command line except the validated download path.
 //! - Missing data (hash, publisher, silent switch, Team ID) is never guessed:
 //!   the install stops with [`InstallError::MissingData`] before any download.
+//!   For a Sparkle appcast the hash is the enclosure's `sparkle:edSignature`,
+//!   checked with the product's pinned Sparkle public key.
+//! - An appcast release never replaces a newer installed version of the app
+//!   ([`InstallError::Downgrade`]), and the app it installs must be the
+//!   version the appcast lists.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -111,8 +118,8 @@ const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024;
 
 const SILENT_SWITCH_GAP: &str =
     "silent switch: the installer type behind this .exe is not known, so its silent switch is not either";
-const APPCAST_GAP: &str = "hash: a Sparkle appcast carries only an edSignature, and novasuite does not \
-     publish the product's Sparkle public key to check it with";
+const APPCAST_NEEDS_KEY: &str =
+    "a Sparkle appcast is read with the product's pinned Sparkle public key (parse_appcast)";
 
 /// One step of an install, as sent to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +182,8 @@ pub enum InstallError {
     NotRunning(String),
     /// Pause or cancel once the installer runs, which cannot be stopped safely.
     Installing(String),
+    /// The release offers an older version than the one installed.
+    Downgrade { installed: String, offered: String },
 }
 
 impl std::fmt::Display for InstallError {
@@ -201,6 +210,11 @@ impl std::fmt::Display for InstallError {
             InstallError::Installing(id) => {
                 write!(f, "{id} is already running its installer; it can no longer be paused or cancelled")
             }
+            InstallError::Downgrade { installed, offered } => write!(
+                f,
+                "version {installed} is installed and the release offers the older {offered}; \
+                 an older version never replaces a newer one"
+            ),
         }
     }
 }
@@ -315,6 +329,9 @@ pub struct MacRelease {
     pub bundle_id: &'static str,
     /// Apple Developer Team ID the app must be signed by.
     pub team_id: Option<&'static str>,
+    /// Base64 Sparkle EdDSA public key (`SUPublicEDKey`) an appcast's
+    /// `sparkle:edSignature` is checked with; only used by appcasts.
+    pub sparkle_key: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -340,7 +357,18 @@ const fn mac(
     bundle_id: &'static str,
     team_id: Option<&'static str>,
 ) -> Option<MacRelease> {
-    Some(MacRelease { manifest_url, format, bundle_id, team_id })
+    Some(MacRelease { manifest_url, format, bundle_id, team_id, sparkle_key: None })
+}
+
+/// A macOS release published as a Sparkle appcast, checked with `sparkle_key`.
+const fn sparkle(
+    manifest_url: &'static str,
+    bundle_id: &'static str,
+    team_id: Option<&'static str>,
+    sparkle_key: &'static str,
+) -> Option<MacRelease> {
+    let format = ManifestFormat::Appcast;
+    Some(MacRelease { manifest_url, format, bundle_id, team_id, sparkle_key: Some(sparkle_key) })
 }
 
 /// Common names the Azure Trusted Signing certificate that signs the
@@ -350,6 +378,12 @@ const AZURE_SIGNERS: &[&str] = &["Creativeforce.io, Inc.", "CreativeForce inc"];
 /// Apple Developer Team ID the macOS apps are signed and notarized with:
 /// the `APPLE_TEAM_ID` CI secret, supplied by the owner (NOV-082).
 const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
+/// Sparkle EdDSA public key (`SUPublicEDKey`) NovaKey and NovaClipboard both
+/// carry: novakey `Resources/Info.plist:28-29`, NovaClipboard
+/// `NovaClipboard/Resources/Info.plist:34-35` (NOV-183, NOV-187). Their own
+/// in-app updaters check every update against it. Public; the private half
+/// is only in the two repos' CI secrets.
+const SPARKLE_ED_KEY: &str = "GvwA2ib22SwaKO/Eghp7J0EBf9qLNF1Zh6gZyksxUqo=";
 
 /// What the engine may install, compiled in so the webview can only name a
 /// slug (NOV-066 option A).
@@ -398,11 +432,11 @@ const APPLE_TEAM_ID: &str = "Y5K3N5Y6PY";
 ///   "CreativeForce inc"'. Every product pinned to [`AZURE_SIGNERS`] accepts
 ///   both names; NovaKey keeps its own single pin.
 /// - Team IDs (NOV-082): every macOS release workflow signs and notarizes
-///   with the `APPLE_TEAM_ID` secret, whose value the owner supplied.
-///
-/// Gap, left `None` on purpose: the Team ID of the appcast products, which
-/// the appcast gap blocks anyway. For those, `install_product` stops with a
-/// "missing data" error before any download.
+///   with the `APPLE_TEAM_ID` secret, whose value the owner supplied; for
+///   NovaKey and NovaClipboard the owner confirmed it again (NOV-188).
+/// - NovaKey and NovaClipboard on macOS (NOV-188): their Sparkle appcast is
+///   the manifest; each download is checked against its
+///   `sparkle:edSignature` with [`SPARKLE_ED_KEY`].
 pub const PRODUCTS: &[Product] = &[
     Product {
         slug: "novapad",
@@ -468,11 +502,11 @@ pub const PRODUCTS: &[Product] = &[
     Product {
         slug: "novaclipboard",
         windows: None,
-        mac: mac(
+        mac: sparkle(
             "https://pub-4ab8b2cc0203430fbd129ff8f2b54b00.r2.dev/appcast.xml",
-            ManifestFormat::Appcast,
             "io.haunc.NovaClipboard",
-            None,
+            Some(APPLE_TEAM_ID),
+            SPARKLE_ED_KEY,
         ),
     },
     Product {
@@ -484,14 +518,14 @@ pub const PRODUCTS: &[Product] = &[
             Some(&["Creativeforce.io, Inc."]),
             Some(Portable { folder: "NovaKey", exe: "NovaKey.exe" }),
         ),
-        // An input method: it belongs in ~/Library/Input Methods, not
-        // Applications, so the .app copy below would be wrong for it. Its
-        // appcast has no hash either, so the engine stops before that.
-        mac: mac(
+        // A menu-bar app (CFBundlePackageType APPL, typing through a
+        // CGEventTap), not an input method despite its bundle id: it lives
+        // in /Applications like the others (NOV-183).
+        mac: sparkle(
             "https://pub-7caaa511a0944e589f8c9a3382975fbd.r2.dev/latest/appcast.xml",
-            ManifestFormat::Appcast,
             "com.novakey.inputmethod",
-            None,
+            Some(APPLE_TEAM_ID),
+            SPARKLE_ED_KEY,
         ),
     },
     Product {
@@ -550,6 +584,9 @@ pub const PRODUCTS: &[Product] = &[
 pub enum Hash {
     Sha512(Vec<u8>),
     Sha256(Vec<u8>),
+    /// A Sparkle `sparkle:edSignature`: Ed25519 over the whole file, checked
+    /// with the pinned public key.
+    Ed25519 { public_key: [u8; 32], signature: [u8; 64] },
 }
 
 /// The installer picked from a manifest, already validated.
@@ -558,6 +595,10 @@ pub struct Asset {
     pub url: Url,
     pub file_name: String,
     pub hash: Hash,
+    /// The size the manifest lists, which the download must have (appcast).
+    pub length: Option<u64>,
+    /// The version the manifest lists, which the app must have (appcast).
+    pub version: Option<String>,
 }
 
 /// The OS calls of an install, kept behind a trait so the tests need no
@@ -599,7 +640,8 @@ pub trait System {
     fn detach_dmg(&self, mount: &Path) -> Result<(), String>;
     /// macOS: copies an app bundle into the existing, empty folder `dest`.
     fn copy_app(&self, app: &Path, dest: &Path) -> Result<(), String>;
-    /// macOS: valid code signature, Gatekeeper assessment, pinned Team ID and bundle id.
+    /// macOS: valid code signature meeting a requirement on the pinned Team
+    /// ID, Gatekeeper assessment, pinned Team ID and bundle id.
     fn verify_app(&self, app: &Path, team_id: &str, bundle_id: &str) -> Result<(), String>;
     /// macOS: where apps go, first writable wins (`/Applications`, `~/Applications`).
     fn mac_app_dirs(&self) -> Vec<PathBuf>;
@@ -625,14 +667,175 @@ pub fn parse_manifest(
     let entries = match format {
         ManifestFormat::Yaml => yaml_entries(text, os),
         ManifestFormat::Json => json_entries(text, os)?,
-        ManifestFormat::Appcast => return Err(InstallError::MissingData(APPCAST_GAP.into())),
+        ManifestFormat::Appcast => return Err(InstallError::Unsupported(APPCAST_NEEDS_KEY.into())),
     };
     let entry = pick_entry(entries, os, arch)
         .ok_or_else(|| InstallError::Manifest(format!("no {} installer is listed", os.label())))?;
     let url = asset_url(&entry.url, manifest_url)?;
     let file_name = asset_file_name(&url, os)?;
     let hash = entry_hash(&entry)?;
-    Ok(Asset { url, file_name, hash })
+    Ok(Asset { url, file_name, hash, length: None, version: None })
+}
+
+/// One `<item>` of a Sparkle appcast, before validation.
+#[derive(Default)]
+struct AppcastItem {
+    /// `sparkle:shortVersionString`, the version the app shows.
+    version: Option<String>,
+    enclosures: usize,
+    url: Option<String>,
+    length: Option<String>,
+    signature: Option<String>,
+}
+
+/// Reads a Sparkle appcast (NOV-188): the newest `<item>` by
+/// `sparkle:shortVersionString`, and the `url`, `length` and
+/// `sparkle:edSignature` of its `<enclosure>`. The signature is checked
+/// against `public_key` (base64, as in `SUPublicEDKey`) once downloaded.
+/// The versions are child elements of the item, as `generate_appcast`
+/// writes them (NOV-186). Names are matched with the `sparkle:` prefix
+/// `generate_appcast` uses. Anything missing, repeated or not plain text is
+/// refused; nothing is guessed.
+pub fn parse_appcast(text: &str, manifest_url: &Url, public_key: &str) -> Result<Asset, InstallError> {
+    let mut newest: Option<(Vec<u64>, AppcastItem)> = None;
+    let mut tied = false;
+    for item in appcast_items(text)? {
+        let version = item.version.as_deref().unwrap_or("");
+        let parts = version_parts(version).ok_or_else(|| {
+            InstallError::Manifest(format!("appcast: {version:?} is not a plain version number"))
+        })?;
+        match newest.as_ref().map(|(best, _)| compare_versions(&parts, best)) {
+            None | Some(std::cmp::Ordering::Greater) => {
+                newest = Some((parts, item));
+                tied = false;
+            }
+            Some(std::cmp::Ordering::Equal) => tied = true,
+            Some(std::cmp::Ordering::Less) => {}
+        }
+    }
+    let (_, item) = newest.ok_or_else(|| InstallError::Manifest("appcast: no <item> is listed".into()))?;
+    let version = item.version.unwrap_or_default();
+    if tied {
+        return Err(InstallError::Manifest(format!("appcast: version {version} is listed twice")));
+    }
+    if item.enclosures != 1 {
+        return Err(InstallError::Manifest(format!(
+            "appcast: the {version} item has {} enclosures, expected one",
+            item.enclosures
+        )));
+    }
+    let missing = |what: &str| InstallError::Manifest(format!("appcast: the {version} enclosure has no {what}"));
+    let url = asset_url(item.url.as_deref().ok_or_else(|| missing("url"))?, manifest_url)?;
+    let file_name = asset_file_name(&url, Os::Mac)?;
+    let length = item.length.as_deref().ok_or_else(|| missing("length"))?;
+    let length = length.parse::<u64>().ok().filter(|&length| length > 0).ok_or_else(|| {
+        InstallError::Manifest(format!("appcast: the length {length:?} is not a size in bytes"))
+    })?;
+    let signature = item.signature.ok_or_else(|| {
+        InstallError::MissingData(format!("hash: the appcast's {version} enclosure has no sparkle:edSignature"))
+    })?;
+    let signature = decode_base64_array(&signature)
+        .ok_or_else(|| InstallError::Manifest("appcast: the sparkle:edSignature is not 64 bytes of base64".into()))?;
+    let public_key = decode_base64_array(public_key)
+        .ok_or_else(|| InstallError::Signature("the pinned Sparkle public key is not 32 bytes of base64".into()))?;
+    Ok(Asset {
+        url,
+        file_name,
+        hash: Hash::Ed25519 { public_key, signature },
+        length: Some(length),
+        version: Some(version),
+    })
+}
+
+fn decode_base64_array<const N: usize>(text: &str) -> Option<[u8; N]> {
+    base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?.try_into().ok()
+}
+
+/// The `<item>`s of an appcast, with their version and enclosure attributes
+/// as written. Values with escapes (`&…;`) are refused: none of them needs one.
+fn appcast_items(text: &str) -> Result<Vec<AppcastItem>, InstallError> {
+    use quick_xml::events::Event;
+    let bad = |detail: &str| InstallError::Manifest(format!("appcast: {detail}"));
+    let mut reader = quick_xml::Reader::from_str(text);
+    let mut items = Vec::new();
+    let mut item: Option<AppcastItem> = None;
+    // The text of the `sparkle:shortVersionString` being read.
+    let mut version: Option<String> = None;
+    loop {
+        let event = reader.read_event().map_err(|error| bad(&format!("not valid XML: {error}")))?;
+        if let Some(text) = version.as_mut() {
+            match event {
+                Event::Text(chunk) => {
+                    text.push_str(plain_text(&chunk).ok_or_else(|| bad("the version is not plain text"))?)
+                }
+                Event::End(_) => {
+                    let current = item.as_mut().ok_or_else(|| bad("a version outside an <item>"))?;
+                    if current.version.replace(text.trim().to_owned()).is_some() {
+                        return Err(bad("an <item> has two versions"));
+                    }
+                    version = None;
+                }
+                _ => return Err(bad("the version is not plain text")),
+            }
+            continue;
+        }
+        match event {
+            Event::Start(tag) if tag.name().as_ref() == "item" => {
+                if item.replace(AppcastItem::default()).is_some() {
+                    return Err(bad("an <item> inside an <item>"));
+                }
+            }
+            Event::End(tag) if tag.name().as_ref() == "item" => items.extend(item.take()),
+            Event::Start(tag) if item.is_some() && tag.name().as_ref() == "sparkle:shortVersionString" => {
+                version = Some(String::new());
+            }
+            Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "enclosure" => {
+                let Some(current) = item.as_mut() else { continue };
+                current.enclosures += 1;
+                if current.enclosures > 1 {
+                    continue;
+                }
+                for attribute in tag.attributes() {
+                    let attribute = attribute.map_err(|error| bad(&format!("enclosure attribute: {error}")))?;
+                    let slot = match attribute.key.as_ref() {
+                        "url" => &mut current.url,
+                        "length" => &mut current.length,
+                        "sparkle:edSignature" => &mut current.signature,
+                        _ => continue,
+                    };
+                    let value =
+                        plain_text(&attribute.value).ok_or_else(|| bad("an enclosure value is not plain text"))?;
+                    *slot = Some(value.trim().to_owned());
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if item.is_some() {
+        return Err(bad("the feed ends inside an <item>"));
+    }
+    Ok(items)
+}
+
+/// Text without escapes.
+fn plain_text(text: &str) -> Option<&str> {
+    Some(text).filter(|text| !text.contains('&'))
+}
+
+/// `1.2.3` as numbers; `None` for anything but digits and dots.
+fn version_parts(version: &str) -> Option<Vec<u64>> {
+    let number = |part: &str| part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse().ok()).flatten();
+    version.split('.').map(number).collect()
+}
+
+/// Numeric order, missing parts counting as 0 (`1.0` equals `1.0.0`).
+fn compare_versions(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    let part = |parts: &[u64], i: usize| parts.get(i).copied().unwrap_or(0);
+    (0..a.len().max(b.len()))
+        .map(|i| part(a, i).cmp(&part(b, i)))
+        .find(|order| order.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal)
 }
 
 /// Reads the `files:` list and the `<os>…:` blocks of a yml manifest. Only
@@ -979,17 +1182,33 @@ fn block_scalar(following: &[&str]) -> String {
     lines.join("\n").trim_end().to_owned()
 }
 
-/// Compares the file's digest with the manifest's.
+/// Compares the file's digest with the manifest's, or checks its Sparkle
+/// signature.
 pub fn verify_hash(file: &Path, expected: &Hash) -> Result<(), InstallError> {
     let (actual, wanted) = match expected {
         Hash::Sha512(wanted) => (digest_file::<sha2::Sha512>(file)?, wanted),
         Hash::Sha256(wanted) => (digest_file::<sha2::Sha256>(file)?, wanted),
+        Hash::Ed25519 { public_key, signature } => return verify_ed25519(file, public_key, signature),
     };
     if &actual == wanted {
         Ok(())
     } else {
         Err(InstallError::HashMismatch)
     }
+}
+
+/// Sparkle signs the whole archive with plain Ed25519 (Sparkle
+/// `SUSignatureVerifier.m`, NOV-187), so the whole file is read; downloads
+/// are capped at [`MAX_DOWNLOAD_BYTES`]. `verify_strict` also refuses weak
+/// keys and malleable signatures.
+fn verify_ed25519(file: &Path, public_key: &[u8; 32], signature: &[u8; 64]) -> Result<(), InstallError> {
+    let key = ed25519_dalek::VerifyingKey::from_bytes(public_key)
+        .map_err(|_| InstallError::Signature("the pinned Sparkle public key is not a valid key".into()))?;
+    let bytes =
+        fs::read(file).map_err(|error| InstallError::Install(format!("could not read the download: {error}")))?;
+    key.verify_strict(&bytes, &ed25519_dalek::Signature::from_bytes(signature)).map_err(|_| {
+        InstallError::Signature("the download does not match the appcast's sparkle:edSignature".into())
+    })
 }
 
 fn digest_file<D: sha2::Digest>(file: &Path) -> Result<Vec<u8>, InstallError> {
@@ -1202,7 +1421,7 @@ fn find_product<'a>(products: &'a [Product], product_id: &str) -> Result<&'a Pro
 /// What an install needs from the table, checked before any network use.
 enum Target {
     Windows { release: WindowsRelease, publishers: &'static [&'static str] },
-    Mac { team_id: &'static str, bundle_id: &'static str },
+    Mac { team_id: &'static str, bundle_id: &'static str, sparkle_key: Option<&'static str> },
 }
 
 fn plan(product: &Product, os: Os) -> Result<(&'static str, ManifestFormat, Target), InstallError> {
@@ -1223,11 +1442,15 @@ fn plan(product: &Product, os: Os) -> Result<(&'static str, ManifestFormat, Targ
             let team_id = release.team_id.ok_or_else(|| {
                 InstallError::MissingData(format!("Team ID for {}: no source lists it", product.slug))
             })?;
-            (release.manifest_url, release.format, Target::Mac { team_id, bundle_id: release.bundle_id })
+            let target = Target::Mac { team_id, bundle_id: release.bundle_id, sparkle_key: release.sparkle_key };
+            (release.manifest_url, release.format, target)
         }
     };
-    if format == ManifestFormat::Appcast {
-        return Err(InstallError::MissingData(APPCAST_GAP.into()));
+    if format == ManifestFormat::Appcast && !matches!(target, Target::Mac { sparkle_key: Some(_), .. }) {
+        return Err(InstallError::MissingData(format!(
+            "Sparkle public key for {}: its appcast cannot be checked without one",
+            product.slug
+        )));
     }
     Ok((manifest_url, format, target))
 }
@@ -1255,8 +1478,8 @@ fn package(target: &Target, file_name: &str, slug: &str) -> Result<Package, Inst
             }
             Ok(Package::WindowsInstaller { exe_installer: release.exe_installer, publishers })
         }
-        Target::Mac { team_id, bundle_id } if name.ends_with(".dmg") => Ok(Package::Dmg { team_id, bundle_id }),
-        Target::Mac { team_id, bundle_id } if name.ends_with(".zip") => Ok(Package::MacZip { team_id, bundle_id }),
+        Target::Mac { team_id, bundle_id, .. } if name.ends_with(".dmg") => Ok(Package::Dmg { team_id, bundle_id }),
+        Target::Mac { team_id, bundle_id, .. } if name.ends_with(".zip") => Ok(Package::MacZip { team_id, bundle_id }),
         Target::Mac { .. } => Err(InstallError::Unsupported(format!(
             "{file_name}: a .pkg needs root rights; only .dmg and .zip are installed"
         ))),
@@ -1285,7 +1508,15 @@ fn install(
 ) -> Result<(), InstallError> {
     let (manifest_url, format, target) = plan(product, os)?;
     let (manifest_url, text) = fetch_manifest(system, manifest_url)?;
-    let asset = parse_manifest(&text, format, os, arch, &manifest_url)?;
+    let asset = match (format, &target) {
+        (ManifestFormat::Appcast, Target::Mac { sparkle_key: Some(key), .. }) => {
+            parse_appcast(&text, &manifest_url, key)?
+        }
+        _ => parse_manifest(&text, format, os, arch, &manifest_url)?,
+    };
+    if let (Some(offered), Target::Mac { bundle_id, .. }) = (&asset.version, &target) {
+        refuse_downgrade(system, bundle_id, offered)?;
+    }
     let package = package(&target, &asset.file_name, product.slug)?;
     let work = tempfile::Builder::new()
         .prefix("novalauncher-")
@@ -1310,7 +1541,11 @@ fn download_and_install(
     let file = work.join(&asset.file_name);
     download(system, &asset.url, &file, control, report)?;
     report(Progress::Verifying);
+    if let Some(length) = asset.length {
+        check_length(&file, length).inspect_err(|_| discard(&file))?;
+    }
     verify_hash(&file, &asset.hash).inspect_err(|_| discard(&file))?;
+    let version = asset.version.as_deref();
     match package {
         Package::WindowsInstaller { exe_installer, publishers } => {
             system.verify_authenticode(&file, publishers).map_err(|error| {
@@ -1333,12 +1568,102 @@ fn download_and_install(
             install_folder(&dir, &programs, OsStr::new(portable.folder))
         }
         Package::Dmg { team_id, bundle_id } => {
-            install_from_dmg(system, &file, work, team_id, bundle_id, control, report)
+            install_from_dmg(system, &file, work, team_id, bundle_id, version, control, report)
         }
         Package::MacZip { team_id, bundle_id } => {
             let dir = extract_zip(system, &file, work)?;
-            install_app_from(system, &dir, team_id, bundle_id, control, report)
+            install_app_from(system, &dir, team_id, bundle_id, version, control, report)
         }
+    }
+}
+
+/// The download must have the size the appcast lists.
+fn check_length(file: &Path, length: u64) -> Result<(), InstallError> {
+    let size = fs::metadata(file)
+        .map_err(|error| InstallError::Install(format!("could not read the download: {error}")))?
+        .len();
+    if size == length {
+        Ok(())
+    } else {
+        Err(InstallError::Download(format!(
+            "the download is {size} bytes, but the appcast's length is {length}; it was deleted"
+        )))
+    }
+}
+
+/// An Info.plist is a few KB; a larger file is not read (as in main.rs).
+const MAX_INFO_PLIST_BYTES: u64 = 1024 * 1024;
+
+/// The top-level keys of an app bundle's `Contents/Info.plist`.
+fn app_info(app: &Path) -> Result<plist::Dictionary, String> {
+    let path = app.join("Contents").join("Info.plist");
+    let size = fs::metadata(&path).map_err(|error| format!("{}: {error}", path.display()))?.len();
+    if size > MAX_INFO_PLIST_BYTES {
+        return Err(format!("{} is larger than {MAX_INFO_PLIST_BYTES} bytes", path.display()));
+    }
+    let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    plist::Value::from_reader(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .into_dictionary()
+        .ok_or_else(|| format!("{} is not a dictionary", path.display()))
+}
+
+fn info_text<'a>(info: &'a plist::Dictionary, key: &str) -> Option<&'a str> {
+    info.get(key).and_then(plist::Value::as_string)
+}
+
+/// Downgrade guard (NOV-187): refuses an appcast release older than a copy
+/// of the app already in an Applications folder, found by its bundle id
+/// whatever the folder name. Runs before the download. A bundle whose
+/// Info.plist cannot be read is not that app and is skipped; the app with a
+/// version that cannot be compared stops the install, as it cannot be told
+/// apart from a newer one.
+fn refuse_downgrade(system: &dyn System, bundle_id: &str, offered: &str) -> Result<(), InstallError> {
+    let offered_parts = version_parts(offered)
+        .ok_or_else(|| InstallError::Manifest(format!("{offered:?} is not a plain version number")))?;
+    for dir in system.mac_app_dirs() {
+        let read_error =
+            |error: std::io::Error| InstallError::Install(format!("could not read {}: {error}", dir.display()));
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // A missing folder only means nothing was installed there.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(read_error(error)),
+        };
+        for entry in entries {
+            let app = entry.map_err(read_error)?.path();
+            let is_app = app.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("app"));
+            let Some(info) = is_app.then(|| app_info(&app).ok()).flatten() else { continue };
+            if info_text(&info, "CFBundleIdentifier") != Some(bundle_id) {
+                continue;
+            }
+            let installed = info_text(&info, "CFBundleShortVersionString").unwrap_or("");
+            let installed_parts = version_parts(installed).ok_or_else(|| {
+                InstallError::Install(format!(
+                    "cannot compare the installed version {installed:?} of {} with {offered}",
+                    app.display()
+                ))
+            })?;
+            if compare_versions(&installed_parts, &offered_parts).is_gt() {
+                return Err(InstallError::Downgrade { installed: installed.to_owned(), offered: offered.to_owned() });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The staged app must be the version the appcast lists: the Sparkle
+/// signature covers the archive but not the version written next to it, so
+/// an older signed build offered under a newer number is caught here.
+fn check_app_version(app: &Path, expected: &str) -> Result<(), InstallError> {
+    let info = app_info(app)
+        .map_err(|error| InstallError::Signature(format!("could not read the app's version: {error}")))?;
+    match info_text(&info, "CFBundleShortVersionString") {
+        Some(found) if found.trim() == expected => Ok(()),
+        found => Err(InstallError::Signature(format!(
+            "the app in the download is version {}, but the appcast lists {expected}",
+            found.unwrap_or("(none)")
+        ))),
     }
 }
 
@@ -1484,6 +1809,7 @@ fn install_from_dmg(
     work: &Path,
     team_id: &str,
     bundle_id: &str,
+    version: Option<&str>,
     control: &Control,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
@@ -1508,7 +1834,7 @@ fn install_from_dmg(
     };
     let inside = fs::canonicalize(&mount).is_ok_and(|mount| mount.starts_with(&mount_root));
     let result = if inside {
-        install_app_from(system, &mount, team_id, bundle_id, control, report)
+        install_app_from(system, &mount, team_id, bundle_id, version, control, report)
     } else {
         Err(InstallError::Install(format!("the disk image was mounted outside its folder: {}", mount.display())))
     };
@@ -1519,12 +1845,13 @@ fn install_from_dmg(
 }
 
 /// Installs the one `.app` at the top of `root` into the first writable
-/// Applications folder.
+/// Applications folder. `version`: the version the app must have (appcast).
 fn install_app_from(
     system: &dyn System,
     root: &Path,
     team_id: &str,
     bundle_id: &str,
+    version: Option<&str>,
     control: &Control,
     report: &mut dyn FnMut(Progress),
 ) -> Result<(), InstallError> {
@@ -1533,7 +1860,7 @@ fn install_app_from(
     control.start_installing(report)?;
     let mut refused = Vec::new();
     for dir in system.mac_app_dirs() {
-        match place_app(system, &app, &dir, &name, team_id, bundle_id) {
+        match place_app(system, &app, &dir, &name, team_id, bundle_id, version) {
             Ok(()) => return Ok(()),
             Err(Placement::NotWritable(error)) => refused.push(format!("{}: {error}", dir.display())),
             Err(Placement::Failed(error)) => return Err(error),
@@ -1585,6 +1912,7 @@ fn place_app(
     name: &OsStr,
     team_id: &str,
     bundle_id: &str,
+    version: Option<&str>,
 ) -> Result<(), Placement> {
     let not_writable = |error: std::io::Error| Placement::NotWritable(error.to_string());
     fs::create_dir_all(dir).map_err(not_writable)?;
@@ -1594,7 +1922,8 @@ fn place_app(
     let checked = system
         .copy_app(app, &staging)
         .map_err(|error| InstallError::Install(format!("could not copy the app: {error}")))
-        .and_then(|()| system.verify_app(&staging, team_id, bundle_id).map_err(InstallError::Signature));
+        .and_then(|()| system.verify_app(&staging, team_id, bundle_id).map_err(InstallError::Signature))
+        .and_then(|()| version.map_or(Ok(()), |version| check_app_version(&staging, version)));
     let placed = checked.and_then(|()| {
         replace(&staging, &dir.join(name), &dir.join(hidden(name, "novalauncher-old"))).map_err(|error| {
             InstallError::Install(format!("could not move the app into {}: {error}", dir.display()))

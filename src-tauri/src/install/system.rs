@@ -51,6 +51,24 @@ pub fn check_signing_identity(output: &str, team_id: &str, bundle_id: &str) -> R
     }
 }
 
+/// The `codesign --verify` arguments for `app`, with a requirement (`-R`)
+/// that the signature chains to Apple and its leaf certificate belongs to
+/// `team_id` (NOV-187). The `-dv` text check alone would trust any signer
+/// that writes the right Team ID. A leading `=` makes codesign read the
+/// requirement as text, not a file. Team IDs are 10 upper-case letters or
+/// digits; anything else is refused, so no value can change the requirement.
+pub fn codesign_verify_args(app: &OsStr, team_id: &str) -> Result<Vec<OsString>, String> {
+    let plain = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit();
+    if team_id.len() != 10 || !team_id.bytes().all(plain) {
+        return Err(format!("{team_id:?} is not an Apple Team ID"));
+    }
+    let requirement = format!(r#"=anchor apple generic and certificate leaf[subject.OU] = "{team_id}""#);
+    let mut args: Vec<OsString> = ["--verify", "--deep", "--strict", "-R"].iter().map(OsString::from).collect();
+    args.push(requirement.into());
+    args.push(app.to_owned());
+    Ok(args)
+}
+
 /// Checks the signer read from a trusted Authenticode signature against the
 /// pinned names: it must equal one of them exactly, case included (no
 /// substring, prefix or case-folded match). `None` is a signer that could
@@ -274,7 +292,8 @@ impl System for RealSystem {
 
     fn verify_app(&self, app: &Path, team_id: &str, bundle_id: &str) -> Result<(), String> {
         let app = app.as_os_str();
-        output(Path::new(CODESIGN), &["--verify".as_ref(), "--deep".as_ref(), "--strict".as_ref(), app])?;
+        let verify = codesign_verify_args(app, team_id)?;
+        output(Path::new(CODESIGN), &verify.iter().map(OsString::as_os_str).collect::<Vec<_>>())?;
         // codesign -dv writes its details to stderr.
         let (_, details) = output(Path::new(CODESIGN), &["-dv".as_ref(), "--verbose=2".as_ref(), app])?;
         check_signing_identity(&details, team_id, bundle_id)?;

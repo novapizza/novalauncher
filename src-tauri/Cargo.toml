@@ -44,6 +44,14 @@ tempfile = "=3.27.0"
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls"] }
 # Compares the running version with the feed's (the plugin's own type).
 semver = "=1.0.28"
+# macOS installs of NovaKey and NovaClipboard (NOV-188): checks the Sparkle
+# appcast's sparkle:edSignature (Ed25519 over the whole download) against the
+# pinned SUPublicEDKey both apps carry. The 2.x line uses the sha2 0.10 the
+# build already has; 3.0 would pull in a second sha2.
+ed25519-dalek = "=2.2.0"
+# Reads the Sparkle appcast.xml. Same version the build already resolves
+# (through another crate), so nothing new is fetched.
+quick-xml = "=0.42.0"
 
 [dev-dependencies]
 # Tests only: tauri::test's mock app, so the signature tests can get the
