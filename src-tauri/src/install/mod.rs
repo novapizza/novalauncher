@@ -690,7 +690,8 @@ struct AppcastItem {
 
 /// Reads a Sparkle appcast (NOV-188): the newest `<item>` by
 /// `sparkle:shortVersionString`, and the `url`, `length` and
-/// `sparkle:edSignature` of its `<enclosure>`. The signature is checked
+/// `sparkle:edSignature` of its `<enclosure>` (the full archive; delta
+/// enclosures inside `<sparkle:deltas>` are skipped). The signature is checked
 /// against `public_key` (base64, as in `SUPublicEDKey`) once downloaded.
 /// The versions are child elements of the item, as `generate_appcast`
 /// writes them (NOV-186). Names are matched with the `sparkle:` prefix
@@ -761,6 +762,9 @@ fn appcast_items(text: &str) -> Result<Vec<AppcastItem>, InstallError> {
     let mut item: Option<AppcastItem> = None;
     // The text of the `sparkle:shortVersionString` being read.
     let mut version: Option<String> = None;
+    // Inside `<sparkle:deltas>`: its enclosures are delta updates, not the
+    // full archive, and are skipped.
+    let mut in_deltas = false;
     loop {
         let event = reader.read_event().map_err(|error| bad(&format!("not valid XML: {error}")))?;
         if let Some(text) = version.as_mut() {
@@ -789,7 +793,9 @@ fn appcast_items(text: &str) -> Result<Vec<AppcastItem>, InstallError> {
             Event::Start(tag) if item.is_some() && tag.name().as_ref() == "sparkle:shortVersionString" => {
                 version = Some(String::new());
             }
-            Event::Start(tag) | Event::Empty(tag) if tag.name().as_ref() == "enclosure" => {
+            Event::Start(tag) if tag.name().as_ref() == "sparkle:deltas" => in_deltas = true,
+            Event::End(tag) if tag.name().as_ref() == "sparkle:deltas" => in_deltas = false,
+            Event::Start(tag) | Event::Empty(tag) if !in_deltas && tag.name().as_ref() == "enclosure" => {
                 let Some(current) = item.as_mut() else { continue };
                 current.enclosures += 1;
                 if current.enclosures > 1 {
