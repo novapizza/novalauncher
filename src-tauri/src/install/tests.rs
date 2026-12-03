@@ -11,11 +11,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use ed25519_dalek::{Signer as _, SigningKey};
 use reqwest::Url;
 use sha2::Digest as _;
 
 use super::github::{github_changelog, release_tags, repo_releases};
-use super::system::{check_signer, check_signing_identity, parse_mount_point};
+use super::system::{check_signer, check_signing_identity, codesign_verify_args, parse_mount_point};
 use super::*;
 
 const PUBLISHER: &str = "Nova Test Publisher";
@@ -24,6 +25,7 @@ const BUNDLE_ID: &str = "com.novapad.app";
 const WIN_MANIFEST: &str = "https://r2.test/latest.yml";
 const MAC_MANIFEST: &str = "https://r2.test/latest-mac.yml";
 const JSON_MANIFEST: &str = "https://r2.test/latest/latest.json";
+const APPCAST_MANIFEST: &str = "https://r2.test/latest/appcast.xml";
 const PAYLOAD: &[u8] = b"installer bytes";
 
 fn sha512_b64(bytes: &[u8]) -> String {
@@ -118,8 +120,77 @@ fn mac_product(team_id: Option<&'static str>) -> Product {
             format: ManifestFormat::Yaml,
             bundle_id: BUNDLE_ID,
             team_id,
+            sparkle_key: None,
         }),
     }
+}
+
+/// A test Sparkle key pair; the real private key never leaves the app repos' CI.
+fn sparkle_signing_key() -> SigningKey {
+    SigningKey::from_bytes(&[7u8; 32])
+}
+
+fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// The base64 public half of [`sparkle_signing_key`], as `SUPublicEDKey` is written.
+fn sparkle_public_key() -> &'static str {
+    Box::leak(b64(sparkle_signing_key().verifying_key().as_bytes()).into_boxed_str())
+}
+
+/// `sparkle:edSignature` of `bytes`, as `generate_appcast` writes it.
+fn ed_signature(bytes: &[u8]) -> String {
+    b64(&sparkle_signing_key().sign(bytes).to_bytes())
+}
+
+/// One `<item>` in the shape of the live appcasts (NOV-186): both versions as
+/// child elements, the signature on the enclosure.
+fn appcast_item(version: &str, file: &str, length: usize, signature: Option<&str>) -> String {
+    let signature = signature.map(|sig| format!(r#" sparkle:edSignature="{sig}""#)).unwrap_or_default();
+    format!(
+        r#"<item><title>{version}</title><pubDate>Mon, 30 Nov 2026 10:00:00 +0000</pubDate><sparkle:version>70</sparkle:version><sparkle:shortVersionString>{version}</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><enclosure url="https://r2.test/{file}" length="{length}" type="application/octet-stream"{signature}/></item>"#
+    )
+}
+
+fn appcast(items: &[String]) -> String {
+    format!(
+        r#"<?xml version="1.0" standalone="yes"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>NovaKey</title>{}</channel></rss>"#,
+        items.concat()
+    )
+}
+
+/// NovaKey's macOS release: a zip, signed with the test key.
+fn novakey_appcast(version: &str, payload: &[u8]) -> String {
+    appcast(&[appcast_item(version, "v0.6.0/NovaKey-macos.zip", payload.len(), Some(&ed_signature(payload)))])
+}
+
+fn appcast_product(sparkle_key: Option<&'static str>) -> Product {
+    Product {
+        slug: unique_slug(),
+        windows: None,
+        mac: Some(MacRelease {
+            manifest_url: APPCAST_MANIFEST,
+            format: ManifestFormat::Appcast,
+            bundle_id: BUNDLE_ID,
+            team_id: Some(TEAM_ID),
+            sparkle_key,
+        }),
+    }
+}
+
+fn info_plist(bundle_id: &str, version: &str) -> Vec<u8> {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{bundle_id}</string><key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"#
+    )
+    .into_bytes()
+}
+
+/// A fake whose appcast offers `version` and whose zip holds that version's app.
+fn appcast_fake(version: &str) -> Fake {
+    let mut fake = Fake::new(novakey_appcast(version, PAYLOAD));
+    fake.zip_files = vec![("NovaKey.app/Contents/Info.plist".into(), info_plist(BUNDLE_ID, version))];
+    fake
 }
 
 /// Stands in for the OS. It records each call, and writes the files a real
@@ -142,6 +213,8 @@ struct Fake {
     run_result: Result<(), String>,
     zip_files: Vec<(String, Vec<u8>)>,
     dmg_app: Option<&'static str>,
+    /// The Info.plist of the app in the disk image.
+    dmg_info_plist: Vec<u8>,
     mount_outside: bool,
     /// hdiutil mounts the image but its output names no mount point.
     mount_unreported: bool,
@@ -175,6 +248,7 @@ impl Fake {
             run_result: Ok(()),
             zip_files: Vec::new(),
             dmg_app: Some("NovaPad.app"),
+            dmg_info_plist: b"new".to_vec(),
             mount_outside: false,
             mount_unreported: false,
             app_signature: Ok(()),
@@ -313,7 +387,7 @@ impl System for Fake {
         };
         fs::create_dir_all(&mount).unwrap();
         if let Some(app) = self.dmg_app {
-            write_file(&mount.join(app).join("Contents").join("Info.plist"), b"new");
+            write_file(&mount.join(app).join("Contents").join("Info.plist"), &self.dmg_info_plist);
         }
         if self.mount_unreported {
             return Err("hdiutil reported no mount point".into());
@@ -446,11 +520,110 @@ fn refuses_a_manifest_entry_without_a_hash() {
     assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("hash")), "{result:?}");
 }
 
+// ---- Sparkle appcast (NOV-188) ----
+
+fn read_appcast(text: &str) -> Result<Asset, InstallError> {
+    parse_appcast(text, &url(APPCAST_MANIFEST), sparkle_public_key())
+}
+
+fn ed25519_hash(signature: &str) -> Hash {
+    let decode = |text: &str| base64::engine::general_purpose::STANDARD.decode(text).unwrap();
+    Hash::Ed25519 {
+        public_key: decode(sparkle_public_key()).try_into().unwrap(),
+        signature: decode(signature).try_into().unwrap(),
+    }
+}
+
 #[test]
-fn refuses_a_sparkle_appcast_as_it_carries_no_hash() {
-    let text = r#"<rss><channel><item><enclosure url="https://r2.test/NovaClipboard-0.6.0.dmg" sparkle:edSignature="abc" length="10"/></item></channel></rss>"#;
-    let result = parse_manifest(text, ManifestFormat::Appcast, Os::Mac, Arch::Arm64, &url(MAC_MANIFEST));
-    assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
+fn reads_the_url_length_version_and_signature_of_the_newest_appcast_item() {
+    let new_sig = ed_signature(b"0.6.0 build");
+    // The newest item is not listed first, so "first item" would pick the
+    // wrong one; an older item without a signature is not looked at.
+    let text = appcast(&[
+        appcast_item("0.5.0", "NovaClipboard-0.5.0.dmg", 10, Some(&ed_signature(b"0.5.0 build"))),
+        appcast_item("0.6.0", "NovaClipboard-0.6.0.dmg", 2678182, Some(&new_sig)),
+        appcast_item("0.4.9", "NovaClipboard-0.4.9.dmg", 1, None),
+    ]);
+    let asset = read_appcast(&text).unwrap();
+    assert_eq!(asset.url, url("https://r2.test/NovaClipboard-0.6.0.dmg"));
+    assert_eq!(asset.file_name, "NovaClipboard-0.6.0.dmg");
+    assert_eq!(asset.length, Some(2678182));
+    assert_eq!(asset.version.as_deref(), Some("0.6.0"));
+    assert_eq!(asset.hash, ed25519_hash(&new_sig));
+}
+
+#[test]
+fn compares_appcast_versions_by_number_not_text() {
+    let text = appcast(&[
+        appcast_item("0.10.0", "NovaKey-0.10.0.zip", 10, Some(&ed_signature(b"a"))),
+        appcast_item("0.9.0", "NovaKey-0.9.0.zip", 10, Some(&ed_signature(b"b"))),
+    ]);
+    assert_eq!(read_appcast(&text).unwrap().version.as_deref(), Some("0.10.0"));
+}
+
+#[test]
+fn refuses_an_appcast_item_without_an_ed_signature() {
+    let text = appcast(&[appcast_item("0.6.0", "NovaClipboard-0.6.0.dmg", 10, None)]);
+    let result = read_appcast(&text);
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("edSignature")), "{result:?}");
+}
+
+#[test]
+fn refuses_an_ed_signature_that_is_not_64_bytes_of_base64() {
+    for signature in ["not base64!", "YWJj", ""] {
+        let text = appcast(&[appcast_item("0.6.0", "NovaClipboard-0.6.0.dmg", 10, Some(signature))]);
+        let result = read_appcast(&text);
+        assert!(matches!(result, Err(InstallError::Manifest(_))), "{signature:?}: {result:?}");
+    }
+}
+
+#[test]
+fn refuses_an_appcast_enclosure_that_is_not_https_on_the_manifest_host() {
+    let sig = ed_signature(b"x");
+    for file in ["https://evil.test/NovaKey-macos.zip", "http://r2.test/NovaKey-macos.zip"] {
+        let item = appcast_item("0.6.0", "PLACEHOLDER", 10, Some(&sig)).replace("https://r2.test/PLACEHOLDER", file);
+        let result = read_appcast(&appcast(&[item]));
+        assert!(matches!(result, Err(InstallError::BadUrl(_))), "{file}: {result:?}");
+    }
+}
+
+#[test]
+fn refuses_an_appcast_with_a_missing_repeated_or_malformed_field() {
+    let sig = ed_signature(b"x");
+    let good = appcast_item("0.6.0", "NovaKey-macos.zip", 10, Some(&sig));
+    let cases = [
+        ("no item", appcast(&[])),
+        ("no enclosure", appcast(&[good.replace(r#"<enclosure url="#, r#"<other url="#)])),
+        ("two enclosures", appcast(&[good.replace("</item>", r#"<enclosure url="https://r2.test/b.zip" length="1"/></item>"#)])),
+        ("no url", appcast(&[good.replace("url=", "href=")])),
+        ("no length", appcast(&[good.replace("length=", "size=")])),
+        ("zero length", appcast(&[good.replace(r#"length="10""#, r#"length="0""#)])),
+        ("length not a number", appcast(&[good.replace(r#"length="10""#, r#"length="ten""#)])),
+        ("no version", appcast(&[good.replace("shortVersionString>", "otherVersion>")])),
+        ("version not plain", appcast(&[good.replace(">0.6.0<", ">0.6.0-beta<")])),
+        ("version with an entity", appcast(&[good.replace(">0.6.0<", ">0.6&#46;0<")])),
+        (
+            "two versions",
+            appcast(&[good.replace("</item>", "<sparkle:shortVersionString>9.0</sparkle:shortVersionString></item>")]),
+        ),
+        (
+            "newest listed twice",
+            appcast(&[good.clone(), appcast_item("0.6.0", "NovaKey-b.zip", 10, Some(&sig))]),
+        ),
+        ("not xml", "<rss><channel><item>".to_owned()),
+        ("not even a tag", "{\"mac\": {}}".to_owned()),
+    ];
+    for (case, text) in cases {
+        let result = read_appcast(&text);
+        assert!(matches!(result, Err(InstallError::Manifest(_))), "{case}: {result:?}");
+    }
+}
+
+#[test]
+fn leaves_reading_an_appcast_to_parse_appcast_and_its_pinned_key() {
+    let text = novakey_appcast("0.6.0", PAYLOAD);
+    let result = parse_manifest(&text, ManifestFormat::Appcast, Os::Mac, Arch::Arm64, &url(APPCAST_MANIFEST));
+    assert!(matches!(result, Err(InstallError::Unsupported(_))), "{result:?}");
 }
 
 #[test]
@@ -553,6 +726,27 @@ fn refuses_a_file_whose_hash_does_not_match() {
     assert_eq!(verify_hash(&path, &Hash::Sha256(sha256)), Err(InstallError::HashMismatch));
 }
 
+#[test]
+fn accepts_a_download_whose_sparkle_signature_matches() {
+    let (_dir, path) = file_with(PAYLOAD);
+    assert_eq!(verify_hash(&path, &ed25519_hash(&ed_signature(PAYLOAD))), Ok(()));
+}
+
+#[test]
+fn refuses_a_download_whose_sparkle_signature_does_not_match() {
+    let (_dir, path) = file_with(b"installer bytes, changed");
+    let result = verify_hash(&path, &ed25519_hash(&ed_signature(PAYLOAD)));
+    assert!(matches!(result, Err(InstallError::Signature(_))), "{result:?}");
+}
+
+#[test]
+fn refuses_a_sparkle_signature_made_with_another_key() {
+    let (_dir, path) = file_with(PAYLOAD);
+    let other = SigningKey::from_bytes(&[9u8; 32]).sign(PAYLOAD).to_bytes();
+    let result = verify_hash(&path, &ed25519_hash(&b64(&other)));
+    assert!(matches!(result, Err(InstallError::Signature(_))), "{result:?}");
+}
+
 // ---- Archive entries and installer commands ----
 
 #[test]
@@ -616,6 +810,31 @@ fn refuses_an_app_from_another_team_or_without_a_team() {
 #[test]
 fn refuses_an_app_with_another_bundle_id() {
     assert!(check_signing_identity(CODESIGN_OUTPUT, TEAM_ID, "com.evil.app").is_err());
+}
+
+#[test]
+fn verifies_the_code_signature_against_a_requirement_on_the_pinned_team_id() {
+    let args = codesign_verify_args("/tmp/x/NovaKey.app".as_ref(), "Y5K3N5Y6PY").unwrap();
+    let expected: Vec<OsString> = [
+        "--verify",
+        "--deep",
+        "--strict",
+        "-R",
+        r#"=anchor apple generic and certificate leaf[subject.OU] = "Y5K3N5Y6PY""#,
+        "/tmp/x/NovaKey.app",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    assert_eq!(args, expected);
+}
+
+#[test]
+fn refuses_a_team_id_that_could_change_the_requirement() {
+    for team_id in [r#"Y5K3N5Y6PY" or anchor apple"#, "Y5K3N5Y6P", "Y5K3N5Y6PYX", "y5k3n5y6py", "Y5K3N5 6PY", ""] {
+        let result = codesign_verify_args("/tmp/x/NovaKey.app".as_ref(), team_id);
+        assert!(result.is_err(), "{team_id:?}: {result:?}");
+    }
 }
 
 #[test]
@@ -888,7 +1107,7 @@ fn plans_a_macos_install_checking_the_team_id_for_each_app_signed_with_it() {
         let product = table_entry(slug);
         let release = product.mac.unwrap();
         match plan(product, Os::Mac) {
-            Ok((manifest_url, format, Target::Mac { team_id, bundle_id })) => {
+            Ok((manifest_url, format, Target::Mac { team_id, bundle_id, .. })) => {
                 if team_id != APPLE_TEAM || bundle_id != release.bundle_id {
                     failures.push(format!("{slug}: team {team_id:?}, bundle {bundle_id}"));
                 }
@@ -901,6 +1120,47 @@ fn plans_a_macos_install_checking_the_team_id_for_each_app_signed_with_it() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// `SUPublicEDKey` in novakey `Resources/Info.plist:28-29` and NovaClipboard
+/// `NovaClipboard/Resources/Info.plist:34-35` (NOV-183, NOV-187).
+const SHARED_SPARKLE_KEY: &str = "GvwA2ib22SwaKO/Eghp7J0EBf9qLNF1Zh6gZyksxUqo=";
+
+#[test]
+fn plans_appcast_installs_of_novakey_and_novaclipboard_with_the_team_id_and_sparkle_key() {
+    let mut failures = Vec::new();
+    for (slug, bundle) in [("novaclipboard", "io.haunc.NovaClipboard"), ("novakey", "com.novakey.inputmethod")] {
+        let product = table_entry(slug);
+        let release = product.mac.unwrap();
+        match plan(product, Os::Mac) {
+            Ok((manifest_url, format, Target::Mac { team_id, bundle_id, sparkle_key })) => {
+                if team_id != APPLE_TEAM || bundle_id != bundle || sparkle_key != Some(SHARED_SPARKLE_KEY) {
+                    failures.push(format!("{slug}: team {team_id:?}, bundle {bundle_id}, key {sparkle_key:?}"));
+                }
+                if manifest_url != release.manifest_url || format != ManifestFormat::Appcast {
+                    failures.push(format!("{slug}: manifest {manifest_url} {format:?}"));
+                }
+            }
+            Ok(_) => failures.push(format!("{slug}: planned a Windows install")),
+            Err(error) => failures.push(format!("{slug}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn reads_an_appcast_with_the_pinned_shared_sparkle_key() {
+    let text = novakey_appcast("0.6.0", PAYLOAD);
+    let asset = parse_appcast(&text, &url(APPCAST_MANIFEST), SHARED_SPARKLE_KEY).unwrap();
+    assert!(matches!(asset.hash, Hash::Ed25519 { .. }), "{:?}", asset.hash);
+}
+
+#[test]
+fn refuses_an_appcast_product_without_a_sparkle_key_before_any_download() {
+    let fake = appcast_fake("0.6.0");
+    let (result, _) = install_on(&fake, appcast_product(None), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("Sparkle")), "{result:?}");
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
 // ---- Run guard and lookup ----
@@ -1846,6 +2106,122 @@ fn refuses_a_windows_product_with_an_empty_signer_list_before_any_download() {
     let (result, _) = install_on(&fake, product, Os::Windows, Arch::X64);
     assert!(matches!(result, Err(InstallError::MissingData(ref what)) if what.contains("publisher")), "{result:?}");
     assert!(fake.calls().is_empty());
+}
+
+// ---- macOS installs from a Sparkle appcast (NOV-188) ----
+
+fn installed_version(dir: &Path, app: &str) -> String {
+    let info = plist::Value::from_file(dir.join(app).join("Contents/Info.plist")).unwrap();
+    let info = info.as_dictionary().unwrap();
+    info.get("CFBundleShortVersionString").and_then(plist::Value::as_string).unwrap().to_owned()
+}
+
+#[test]
+fn installs_an_appcast_zip_after_checking_its_signature_length_and_version() {
+    let fake = appcast_fake("0.6.0");
+    let (result, events) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Ok(()));
+    assert!(fake.calls().contains(&"download https://r2.test/v0.6.0/NovaKey-macos.zip".to_string()));
+    assert!(fake.calls().contains(&format!("verify_app {TEAM_ID} {BUNDLE_ID}")));
+    assert_eq!(installed_version(&fake.app_dirs[0], "NovaKey.app"), "0.6.0");
+    assert!(fake.temp_is_empty());
+    assert_eq!(events.last(), Some(&Progress::Done));
+}
+
+#[test]
+fn installs_an_appcast_dmg_after_checking_its_signature() {
+    let mut fake = Fake::new(appcast(&[appcast_item(
+        "0.6.0",
+        "NovaClipboard-0.6.0.dmg",
+        PAYLOAD.len(),
+        Some(&ed_signature(PAYLOAD)),
+    )]));
+    fake.dmg_app = Some("NovaClipboard.app");
+    fake.dmg_info_plist = info_plist(BUNDLE_ID, "0.6.0");
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Ok(()));
+    assert!(fake.called("detach_dmg"));
+    assert_eq!(installed_version(&fake.app_dirs[0], "NovaClipboard.app"), "0.6.0");
+}
+
+#[test]
+fn aborts_an_appcast_install_whose_signature_is_bad_and_deletes_the_download() {
+    let mut fake = appcast_fake("0.6.0");
+    // Same length, other bytes: only the signature can tell.
+    fake.payload = b"INSTALLER BYTES".to_vec();
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Signature(_))), "{result:?}");
+    assert!(!fake.called("list_zip") && !fake.called("extract_zip"), "{:?}", fake.calls());
+    assert!(entries(&fake.app_dirs[0]).is_empty());
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_an_appcast_install_without_a_signature_before_downloading() {
+    let fake = Fake::new(appcast(&[appcast_item("0.6.0", "NovaKey-macos.zip", PAYLOAD.len(), None)]));
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::MissingData(_))), "{result:?}");
+    assert!(!fake.called("download"), "{:?}", fake.calls());
+}
+
+#[test]
+fn aborts_a_download_whose_size_is_not_the_appcast_length() {
+    let mut fake = appcast_fake("0.6.0");
+    fake.manifest = Ok(appcast(&[appcast_item(
+        "0.6.0",
+        "NovaKey-macos.zip",
+        PAYLOAD.len() + 1,
+        Some(&ed_signature(PAYLOAD)),
+    )]));
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Download(ref what)) if what.contains("length")), "{result:?}");
+    assert!(!fake.called("extract_zip"));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_an_app_whose_version_is_not_the_appcast_version() {
+    // A genuinely signed older build, offered under the new version number.
+    let mut fake = appcast_fake("0.6.0");
+    fake.zip_files = vec![("NovaKey.app/Contents/Info.plist".into(), info_plist(BUNDLE_ID, "0.5.0"))];
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Signature(ref what)) if what.contains("0.5.0")), "{result:?}");
+    assert!(entries(&fake.app_dirs[0]).is_empty(), "{:?}", entries(&fake.app_dirs[0]));
+    assert!(fake.temp_is_empty());
+}
+
+#[test]
+fn refuses_an_appcast_version_older_than_the_installed_app_before_downloading() {
+    let fake = appcast_fake("0.6.0");
+    // Installed under another name, in the user's Applications folder.
+    write_file(&fake.app_dirs[1].join("Nova Key.app/Contents/Info.plist"), &info_plist(BUNDLE_ID, "0.10.0"));
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert_eq!(result, Err(InstallError::Downgrade { installed: "0.10.0".into(), offered: "0.6.0".into() }));
+    assert!(!fake.called("download"), "{:?}", fake.calls());
+    assert_eq!(installed_version(&fake.app_dirs[1], "Nova Key.app"), "0.10.0");
+}
+
+#[test]
+fn updates_an_installed_app_older_than_or_equal_to_the_appcast_version() {
+    for installed in ["0.5.9", "0.6.0", "0.6"] {
+        let fake = appcast_fake("0.6.0");
+        write_file(&fake.app_dirs[0].join("NovaKey.app/Contents/Info.plist"), &info_plist(BUNDLE_ID, installed));
+        // Another app, newer and broken, is not looked at.
+        write_file(&fake.app_dirs[0].join("Other.app/Contents/Info.plist"), &info_plist("com.other.app", "9.9.9"));
+        write_file(&fake.app_dirs[0].join("Broken.app/Contents/Info.plist"), b"not a plist");
+        let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+        assert_eq!(result, Ok(()), "{installed}");
+        assert_eq!(installed_version(&fake.app_dirs[0], "NovaKey.app"), "0.6.0", "{installed}");
+    }
+}
+
+#[test]
+fn refuses_an_appcast_update_when_the_installed_version_cannot_be_compared() {
+    let fake = appcast_fake("0.6.0");
+    write_file(&fake.app_dirs[0].join("NovaKey.app/Contents/Info.plist"), &info_plist(BUNDLE_ID, "1.0 beta"));
+    let (result, _) = install_on(&fake, appcast_product(Some(sparkle_public_key())), Os::Mac, Arch::Arm64);
+    assert!(matches!(result, Err(InstallError::Install(ref what)) if what.contains("1.0 beta")), "{result:?}");
+    assert!(!fake.called("download"), "{:?}", fake.calls());
 }
 
 // ---- Real Authenticode check (Windows only, no installer needed) ----
