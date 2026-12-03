@@ -44,6 +44,16 @@ test("drops a group whose id or text is not safe to show", () => {
   );
 });
 
+test("leaves the launcher itself out of the catalog cards", () => {
+  const launcher = { ...novapad, slug: "novalauncher", name: "Nova Launcher" };
+  const snapshot = buildSnapshot({ products: [launcher, novapad], productGroups: groups });
+
+  assert.deepEqual(
+    snapshot.products.map((p) => p.slug),
+    ["novapad"],
+  );
+});
+
 test("refuses a novasuite module without a product list", () => {
   assert.throws(() => buildSnapshot({ productGroups: groups }), /products/);
 });

@@ -222,8 +222,10 @@ Follows NOV-004 (recommendations 1, 2, 3, 8) and NOV-005:
 ## Product data from novasuite
 
 `npm run sync` imports novasuite `src/lib/products.ts` and keeps only what the
-launcher shows (`src/catalog.js`, `src/snapshot.js`). A test checks that the
-committed snapshot still matches novasuite.
+launcher shows (`src/catalog.js`, `src/snapshot.js`). novasuite also lists
+Nova Launcher itself (`novalauncher`); the snapshot leaves it out, so the
+launcher never shows a card for itself. A test checks that the committed
+snapshot still matches novasuite.
 
 Gaps reported by NOV-002, and how they are handled:
 
@@ -251,8 +253,21 @@ is in `src-tauri/src/install/` (NOV-071).
   release manifest. On Windows, the installer (or the `.exe` inside a zip)
   must also carry a trusted Authenticode signature whose signer is exactly
   one of the app's accepted publisher names (case included). On macOS, the
-  app must pass `codesign`, Gatekeeper (`spctl`)
+  app must pass `codesign` (with a requirement that its certificate chains
+  to Apple and belongs to the expected Team ID), Gatekeeper (`spctl`)
   and have the expected Team ID and bundle id.
+- **Sparkle appcasts (NovaKey and NovaClipboard on macOS).** These apps
+  publish only a Sparkle `appcast.xml`, which has no sha256 or sha512. The
+  launcher reads its newest item (by `sparkle:shortVersionString`) and takes
+  the download URL, `length` and version from it. The download must have
+  exactly that length and match the item's `sparkle:edSignature`, an
+  Ed25519 signature checked against a pinned copy of the Sparkle public key
+  both apps carry in their `Info.plist` (`SUPublicEDKey`). A missing or bad
+  signature stops the install and deletes the download. The app that is
+  installed must also be the version the appcast lists, and an appcast
+  version older than the copy of the app already installed (found by bundle
+  id in `/Applications` or `~/Applications`) is refused before anything is
+  downloaded.
 - **Where apps go on Windows.** `.exe` (NSIS) installers run with `/S` and
   `.msi` installers with `msiexec /qn`; each installer puts the app in its
   own default folder. An app shipped as a zip (NovaKey) is copied to
@@ -264,7 +279,8 @@ is in `src-tauri/src/install/` (NOV-071).
   `com.apple.quarantine` attribute on its downloads or on the installed app.
   Reason: before the app is moved into place, the launcher already runs the
   checks Gatekeeper would run on first launch, on the exact bundle that is
-  installed: `codesign --verify --deep --strict`, the expected Team ID and
+  installed: `codesign --verify --deep --strict` with a Team ID
+  requirement (`-R`), the expected Team ID and
   bundle id, and `spctl --assess --type execute` (Gatekeeper's notarization
   policy). It refuses the install if any of them fails. Quarantine would
   only add a "downloaded from the Internet" dialog for an app the launcher
@@ -324,24 +340,21 @@ build was found (the `NovaPad.exe` next to that `app-update.yml` is
 unsigned). `CreativeForce inc` is the name NovaPad's own updater checks its
 releases against.
 
-Every macOS app except the appcast ones is pinned to the Team ID
-`Y5K3N5Y6PY`: the `APPLE_TEAM_ID` secret that all their release workflows
-sign and notarize with.
+Every macOS app is pinned to the Team ID `Y5K3N5Y6PY`: the `APPLE_TEAM_ID`
+secret that all their release workflows sign and notarize with. NovaKey and
+NovaClipboard are also pinned to their shared Sparkle public key
+`GvwA2ib22SwaKO/Eghp7J0EBf9qLNF1Zh6gZyksxUqo=` (`SUPublicEDKey` in both
+apps' `Info.plist`; only the public half is in the launcher).
 
 So today Install can run on:
 
 | OS | Apps |
 |---|---|
 | Windows | Lumia, NovaKey, NovaPad, NovaGitX, nmtr, NovaProxy, NovaQuire |
-| macOS | NovaPad, Lumia, NovaFinder, NovaGitX, nmtr, NovaProxy, NovaQuire |
+| macOS | NovaPad, Lumia, NovaFinder, NovaGitX, nmtr, NovaProxy, NovaQuire, NovaClipboard, NovaKey |
 
-Every other install stops at once with a "cannot install, missing data"
-error, before anything is downloaded:
-
-- **NovaClipboard, and NovaKey on macOS**: blocked. A Sparkle appcast
-  carries no hash, only an edSignature, and novasuite does not publish the
-  Sparkle public key to check it with. A Team ID would not unblock them, so
-  none is pinned.
+An app whose publisher, Team ID or Sparkle key is not pinned stops at once
+with a "cannot install, missing data" error, before anything is downloaded.
 
 ## Installed apps
 
