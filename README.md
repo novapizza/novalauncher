@@ -222,8 +222,10 @@ Follows NOV-004 (recommendations 1, 2, 3, 8) and NOV-005:
 ## Product data from novasuite
 
 `npm run sync` imports novasuite `src/lib/products.ts` and keeps only what the
-launcher shows (`src/catalog.js`, `src/snapshot.js`). A test checks that the
-committed snapshot still matches novasuite.
+launcher shows (`src/catalog.js`, `src/snapshot.js`). novasuite also lists
+Nova Launcher itself (`novalauncher`); the snapshot leaves it out, so the
+launcher never shows a card for itself. A test checks that the committed
+snapshot still matches novasuite.
 
 Gaps reported by NOV-002, and how they are handled:
 

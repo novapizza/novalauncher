@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { toCatalog } from "./catalog.js";
 
 const SAFE_ID = /^[a-z0-9-]{1,40}$/;
+// novasuite lists the launcher too; the launcher never shows a card for itself.
+const LAUNCHER_SLUG = "novalauncher";
 
 export function buildSnapshot(source) {
   if (!Array.isArray(source?.products)) {
@@ -13,7 +15,7 @@ export function buildSnapshot(source) {
   const groups = (source.productGroups ?? [])
     .filter((g) => SAFE_ID.test(g.id) && typeof g.title === "string" && typeof g.description === "string")
     .map(({ id, title, description }) => ({ id, title, description }));
-  return { schemaVersion: 1, groups, products: toCatalog(source.products) };
+  return { schemaVersion: 1, groups, products: toCatalog(source.products.filter((p) => p?.slug !== LAUNCHER_SLUG)) };
 }
 
 export function renderSnapshotModule(snapshot) {
