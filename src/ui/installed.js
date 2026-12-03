@@ -15,6 +15,13 @@ const SAFE_SLUG = /^[a-z0-9-]{1,40}$/;
 // name, and updating removes the entry under the other name.
 const WINDOWS_PRODUCT_NAMES = { novapdf: ["NovaPDF", "NovaQuire"] };
 
+// Apps the launcher installs on Windows from a portable zip, by slug, with the
+// name the shell lists their install folder under (the `Portable` folder in
+// PRODUCTS, src-tauri/src/install/mod.rs). They write no Uninstall entry and
+// novasuite has no Windows launch ids for them, so the shell looks in
+// %LOCALAPPDATA%\Programs itself, and Launch starts the program there (NOV-190).
+export const WINDOWS_PORTABLE_NAMES = { novakey: "NovaKey" };
+
 const isText = (value) => typeof value === "string";
 const cleanVersion = (version) => (isSafeVersion(version) ? version : "");
 
@@ -29,8 +36,11 @@ function isProgramOf(displayName, productName) {
 
 // programs: [DisplayName, DisplayVersion, InstallLocation, bundle id] entries
 // from the shell. On macOS they are [CFBundleName, CFBundleShortVersionString,
-// path of the .app, CFBundleIdentifier]; Windows has no bundle id ("").
-export function detectInstalled(products, programs) {
+// path of the .app, CFBundleIdentifier]; Windows has no bundle id (""). A
+// portable app's folder comes as [folder name, its program's version, folder, ""].
+// platform: "windows", "mac", … (refresh.js platformFromUserAgent); the
+// portable folder names are matched only on Windows.
+export function detectInstalled(products, programs, platform) {
   const entries = (Array.isArray(programs) ? programs : []).filter(
     (entry) => Array.isArray(entry) && entry.length === 4 && entry.every(isText),
   );
@@ -40,8 +50,16 @@ export function detectInstalled(products, programs) {
     const bundleId = p.launch.mac?.bundleId;
     const renamed = Object.hasOwn(WINDOWS_PRODUCT_NAMES, p.slug) ? WINDOWS_PRODUCT_NAMES[p.slug] : [];
     const names = productName ? [productName, ...renamed] : [];
+    // Only on Windows can an entry be the portable folder. On macOS an app
+    // without CFBundleIdentifier also comes with "" as its id, so NovaKey is
+    // matched there by its bundle id alone.
+    const portable =
+      platform === "windows" && Object.hasOwn(WINDOWS_PORTABLE_NAMES, p.slug) ? WINDOWS_PORTABLE_NAMES[p.slug] : null;
     const match = entries.find(
-      ([name, , , id]) => (bundleId && id === bundleId) || names.some((known) => isProgramOf(name, known)),
+      ([name, , , id]) =>
+        (bundleId && id === bundleId) ||
+        names.some((known) => isProgramOf(name, known)) ||
+        (portable !== null && id === "" && isProgramOf(name, portable)),
     );
     if (match) installed[p.slug] = { version: cleanVersion(match[1]), location: match[2] };
   }

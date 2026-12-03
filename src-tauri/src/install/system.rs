@@ -303,10 +303,22 @@ impl System for RealSystem {
     }
 
     fn mac_app_dirs(&self) -> Vec<PathBuf> {
-        let mut dirs = vec![PathBuf::from("/Applications")];
-        dirs.extend(std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications")));
-        dirs
+        mac_app_folders(std::env::var_os("HOME").as_deref())
     }
+}
+
+/// The Applications folders macOS apps are installed in, first writable wins:
+/// for all users, then this user's under `home` (`$HOME`). The one rule for
+/// both the install engine and installed-app detection (main.rs), so an app
+/// is never placed where detection does not look (NOV-190). HOME comes from
+/// the environment: a relative or empty one would point into the current
+/// folder, so only a rooted path is used.
+pub fn mac_app_folders(home: Option<&OsStr>) -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/Applications")];
+    if let Some(home) = home.map(Path::new).filter(|home| home.has_root()) {
+        dirs.push(home.join("Applications"));
+    }
+    dirs
 }
 
 /// Authenticode with WinVerifyTrust, then the signer's name from the

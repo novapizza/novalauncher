@@ -3,13 +3,16 @@
 //! - **Windows:** `explorer.exe shell:AppsFolder\<appId>`. novasuite's
 //!   `launch.windows.appId` is the app's AppUserModelID, which its installer
 //!   gives the Start menu shortcut, so Windows opens the app whatever folder it
-//!   was installed in. A product with no app id cannot be launched.
+//!   was installed in. A portable app (NovaKey) has no app id: its program is
+//!   started from the folder the install engine copied it to (NOV-190). Any
+//!   other product with no app id cannot be launched.
 //! - **macOS:** `open -b <bundleId>`: Launch Services opens the app with that
 //!   bundle id wherever it is.
 //!
 //! The webview only names a slug; the ids are compiled in ([`LAUNCH_IDS`]).
 
 use crate::install::Os;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +46,21 @@ pub const LAUNCH_IDS: &[LaunchIds] = &[
     ids("novapdf", Some("io.novapdf.app"), "io.novapdf.app"),
 ];
 
+/// The program of a portable Windows app at the fixed place the install
+/// engine copies it to: `<programs>\<folder>\<exe>`, from the compiled
+/// [`crate::install::PRODUCTS`] (NOV-190). None for an app with an installer,
+/// an unknown slug, or a programs folder that is not an absolute path.
+pub fn portable_exe(slug: &str, programs: &Path) -> Option<PathBuf> {
+    // LOCALAPPDATA comes from the environment: a relative one would point
+    // into the current folder.
+    if !programs.has_root() {
+        return None;
+    }
+    let product = crate::install::PRODUCTS.iter().find(|product| product.slug == slug)?;
+    let portable = product.windows?.portable?;
+    Some(programs.join(portable.folder).join(portable.exe))
+}
+
 /// The program to start and its arguments, for one product on one OS.
 pub fn launch_command(slug: &str, os: Os) -> Result<(&'static str, Vec<String>), String> {
     let ids = LAUNCH_IDS
@@ -63,6 +81,13 @@ pub fn launch_command(slug: &str, os: Os) -> Result<(&'static str, Vec<String>),
 /// Asks the OS to start the product's app. Argument list, no shell (NOV-002
 /// "Injection safety"); program and arguments come from [`launch_command`].
 pub fn launch(slug: &str, os: Os) -> Result<(), String> {
+    if matches!(os, Os::Windows) {
+        use crate::install::System;
+        let programs = crate::install::RealSystem.programs_dir().ok();
+        if let Some(exe) = programs.and_then(|programs| portable_exe(slug, &programs)) {
+            return start_portable(&exe);
+        }
+    }
     let (program, args) = launch_command(slug, os)?;
     let mut command = std::process::Command::new(program);
     command.args(&args);
@@ -77,6 +102,16 @@ pub fn launch(slug: &str, os: Os) -> Result<(), String> {
             open_outcome(output.status.success(), &output.stderr)
         }
     }
+}
+
+/// Starts a portable app's program from its own folder, without arguments
+/// and without a shell. A missing program fails here with its path.
+fn start_portable(exe: &Path) -> Result<(), String> {
+    let mut command = std::process::Command::new(exe);
+    if let Some(folder) = exe.parent() {
+        command.current_dir(folder);
+    }
+    command.spawn().map(|_| ()).map_err(|error| format!("could not start {}: {error}", exe.display()))
 }
 
 /// How macOS `open` ended: it exits non-zero, with the reason on stderr, when

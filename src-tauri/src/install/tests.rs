@@ -2150,6 +2150,53 @@ fn installs_an_appcast_zip_after_checking_its_signature_length_and_version() {
     assert_eq!(events.last(), Some(&Progress::Done));
 }
 
+/// An Info.plist shaped like the released apps' own: NovaKey
+/// `Resources/Info.plist:13-22`, NovaClipboard `Resources/Info.plist:14-25`
+/// (its `$(PRODUCT_NAME)` and bundle id as Xcode fills them in).
+fn released_info_plist(bundle_id: &str, name: &str, version: &str) -> Vec<u8> {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{bundle_id}</string><key>CFBundleName</key><string>{name}</string><key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>"#
+    )
+    .into_bytes()
+}
+
+/// NOV-190: what an appcast install leaves on macOS is what detection reads.
+/// NovaKey (zip) and NovaClipboard (dmg) are installed with their PRODUCTS
+/// bundle id and Team ID pins (the Sparkle key and appcast host are the
+/// test's), then the launcher's own
+/// detection lists each one with its pinned bundle id and the appcast version,
+/// the two things the card matches and compares.
+#[test]
+fn detection_finds_novakey_and_novaclipboard_where_their_appcast_install_puts_them() {
+    for (slug, app, name) in [("novakey", "NovaKey.app", "NovaKey"), ("novaclipboard", "NovaClipboard.app", "NovaClipboard")] {
+        let mut product = table_product(slug);
+        let mut mac = product.mac.unwrap();
+        mac.sparkle_key = Some(sparkle_public_key());
+        mac.manifest_url = APPCAST_MANIFEST; // the fake's host (same-host rule)
+        product.mac = Some(mac);
+        let plist = released_info_plist(mac.bundle_id, name, "0.6.0");
+        let fake = if slug == "novakey" {
+            let mut fake = Fake::new(novakey_appcast("0.6.0", PAYLOAD));
+            fake.zip_files = vec![(format!("{app}/Contents/Info.plist"), plist)];
+            fake
+        } else {
+            let file = "NovaClipboard-0.6.0.dmg";
+            let mut fake = Fake::new(appcast(&[appcast_item("0.6.0", file, PAYLOAD.len(), Some(&ed_signature(PAYLOAD)))]));
+            fake.dmg_app = Some("NovaClipboard.app");
+            fake.dmg_info_plist = plist;
+            fake
+        };
+
+        let (result, events) = install_on(&fake, product, Os::Mac, Arch::Arm64);
+        assert_eq!(result, Ok(()), "{slug}");
+        assert_eq!(events.last(), Some(&Progress::Done), "{slug}");
+
+        let found = crate::find_mac_apps(&fake.app_dirs, crate::folder_names, crate::read_info_plist);
+        let path = fake.app_dirs[0].join(app).to_string_lossy().into_owned();
+        assert_eq!(found, vec![(name.into(), "0.6.0".into(), path, mac.bundle_id.into())], "{slug}");
+    }
+}
+
 #[test]
 fn installs_an_appcast_dmg_after_checking_its_signature() {
     let mut fake = Fake::new(appcast(&[appcast_item(

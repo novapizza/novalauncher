@@ -111,7 +111,84 @@ fn read_installed_programs() -> Vec<Program> {
             ));
         }
     }
+    use install::System;
+    match install::RealSystem.programs_dir() {
+        Ok(folder) => programs.extend(find_portable_apps(&folder, std::path::Path::is_file, exe_product_version)),
+        Err(error) => eprintln!("novalauncher: could not look for portable apps: {error}"),
+    }
     programs
+}
+
+/// The portable Windows apps the install engine copied to `<programs>\<folder>`
+/// (NOV-190). They have no Uninstall entry, so each one whose program is
+/// there is listed as a [`Program`] named after its folder, with the version
+/// of its program and the folder as its location. `is_file` and
+/// `exe_version` reach the disk, so tests run on any OS.
+#[cfg(any(windows, test))]
+fn find_portable_apps(
+    programs: &std::path::Path,
+    is_file: impl Fn(&std::path::Path) -> bool,
+    exe_version: impl Fn(&std::path::Path) -> Option<String>,
+) -> Vec<Program> {
+    install::PRODUCTS
+        .iter()
+        .filter_map(|product| {
+            let portable = product.windows?.portable?;
+            let exe = launch::portable_exe(product.slug, programs).filter(|exe| is_file(exe))?;
+            let folder = exe.parent()?.to_string_lossy().into_owned();
+            Some((portable.folder.to_string(), exe_version(&exe).unwrap_or_default(), folder, String::new()))
+        })
+        .collect()
+}
+
+/// A Windows version resource's numbers as text: `major.minor.patch`, and
+/// `.build` only when it is not 0 (winresource writes `0.3.7` as `0.3.7.0`).
+#[cfg(any(windows, test))]
+fn file_version_text(most: u32, least: u32) -> String {
+    let (major, minor, patch, build) = (most >> 16, most & 0xffff, least >> 16, least & 0xffff);
+    if build == 0 {
+        format!("{major}.{minor}.{patch}")
+    } else {
+        format!("{major}.{minor}.{patch}.{build}")
+    }
+}
+
+/// The product version in a program's version resource, or none when it has
+/// no readable one. NovaKey's is its Cargo.toml version (winresource), the
+/// one its own updater compares with the release.
+#[cfg(windows)]
+fn exe_product_version(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+    const FIXED_INFO_SIGNATURE: u32 = 0xFEEF_04BD;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let root: [u16; 2] = [u16::from(b'\\'), 0];
+    // SAFETY: every pointer passed is to a live, NUL-terminated or correctly
+    // sized buffer owned here; the fixed info is copied out of `data` before
+    // `data` is dropped, after its size and signature are checked.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let mut info: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        if VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0
+            || info.is_null()
+            || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let fixed = std::ptr::read_unaligned(info.cast::<VS_FIXEDFILEINFO>());
+        (fixed.dwSignature == FIXED_INFO_SIGNATURE)
+            .then(|| file_version_text(fixed.dwProductVersionMS, fixed.dwProductVersionLS))
+    }
 }
 
 /// An Info.plist is a few KB; a larger file is not read (NOV-002 caps reads).
@@ -148,16 +225,9 @@ fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Progra
 }
 
 /// The folders macOS apps are installed in: for all users, and for this user.
+/// The install engine places apps by the same rule (NOV-190).
 #[cfg(any(target_os = "macos", test))]
-fn mac_app_folders(home: Option<&std::ffi::OsStr>) -> Vec<std::path::PathBuf> {
-    let mut folders = vec![std::path::PathBuf::from("/Applications")];
-    // HOME comes from the environment: a relative one would read from the
-    // current folder, so only a rooted path is used.
-    if let Some(home) = home.map(std::path::Path::new).filter(|home| home.has_root()) {
-        folders.push(home.join("Applications"));
-    }
-    folders
-}
+use install::mac_app_folders;
 
 /// Lists the .app bundles at the top of each folder and reads their
 /// Info.plist. The file system is reached only through the two functions
@@ -538,9 +608,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_mac_apps, folder_names, read_info_plist, mac_app_entry, mac_app_folders, product_page_url, program_entry, tray_action,
-        Program, TrayAction, MAX_INFO_PLIST_BYTES,
+        file_version_text, find_mac_apps, find_portable_apps, folder_names, mac_app_entry, mac_app_folders,
+        product_page_url, program_entry, read_info_plist, tray_action, Program, TrayAction, MAX_INFO_PLIST_BYTES,
     };
+    #[cfg(windows)]
+    use super::exe_product_version;
     use std::collections::HashMap;
     use std::ffi::{OsStr, OsString};
     use std::io;
@@ -822,6 +894,67 @@ mod tests {
         std::fs::write(&file, vec![b'x'; MAX_INFO_PLIST_BYTES + 100]).unwrap();
 
         assert_eq!(read_info_plist(&file).unwrap().len(), MAX_INFO_PLIST_BYTES + 1);
+    }
+
+    /// The engine copies NovaKey's portable zip to `%LOCALAPPDATA%\Programs\
+    /// NovaKey` and writes no Uninstall entry, so detection lists that folder
+    /// itself, named after it, for the UI to match (NOV-190).
+    #[test]
+    fn finds_the_portable_app_the_launcher_installed() {
+        let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+        let exe = programs.join("NovaKey").join("NovaKey.exe");
+        let found = find_portable_apps(programs, |path| path == exe, |path| (path == exe).then(|| "0.3.7".to_string()));
+
+        assert_eq!(found, vec![("NovaKey".into(), "0.3.7".into(), lossy(&programs.join("NovaKey")), String::new())]);
+    }
+
+    #[test]
+    fn finds_no_portable_app_whose_program_is_missing() {
+        let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+
+        assert_eq!(find_portable_apps(programs, |_| false, |_| Some("0.3.7".into())), vec![]);
+    }
+
+    #[test]
+    fn keeps_a_portable_app_whose_program_has_no_version_as_empty_text() {
+        let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+        let found = find_portable_apps(programs, |_| true, |_| None);
+
+        assert_eq!(found, vec![("NovaKey".into(), String::new(), lossy(&programs.join("NovaKey")), String::new())]);
+    }
+
+    #[test]
+    fn looks_for_no_portable_app_under_a_relative_programs_folder() {
+        assert_eq!(find_portable_apps(Path::new("Programs"), |_| true, |_| Some("0.3.7".into())), vec![]);
+    }
+
+    /// NovaKey's exe carries the version winresource copies from its
+    /// Cargo.toml (0.3.7 as 0.3.7.0), which its own updater also compares.
+    #[test]
+    fn writes_a_windows_file_version_as_text() {
+        assert_eq!(file_version_text(3, 7 << 16), "0.3.7");
+        assert_eq!(file_version_text((1 << 16) | 10, (2 << 16) | 4), "1.10.2.4");
+        assert_eq!(file_version_text(0, 0), "0.0.0");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_version_of_a_windows_program() {
+        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let version = exe_product_version(&system32.join("kernel32.dll")).expect("kernel32.dll has a version");
+        assert!(version.split('.').all(|part| part.parse::<u32>().is_ok()), "{version}");
+        assert!(version.split('.').count() >= 3, "{version}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_no_version_of_a_file_without_one() {
+        let folder = TempFolder::new("no-version");
+        let file = folder.0.join("NovaKey.exe");
+        std::fs::write(&file, b"not a program").unwrap();
+
+        assert_eq!(exe_product_version(&file), None);
+        assert_eq!(exe_product_version(&folder.0.join("missing.exe")), None);
     }
 
     #[test]

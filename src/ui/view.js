@@ -5,6 +5,7 @@ import { isNewerVersion } from "./version.js";
 import { releaseBodyHtml } from "./release-body.js";
 import { newsFeed, releasedRepos, shippedWithin } from "./news.js";
 import { icon } from "./icons.js";
+import { WINDOWS_PORTABLE_NAMES } from "./installed.js";
 
 const PLATFORM_SHORT = { mac: "Mac", windows: "Win", linux: "Linux", web: "Web" };
 const PLATFORM_FILTERS = [
@@ -149,10 +150,11 @@ function progressBar(p, install, verb) {
 
 const isInProgress = (install) => Boolean(install) && Object.hasOwn(INSTALL_STEPS, install.state);
 
-// launch_product (src-tauri/src/launch) needs this OS's id from novasuite.
+// launch_product (src-tauri/src/launch) needs this OS's id from novasuite, or,
+// for a portable Windows app, starts the program the launcher installed.
 function canLaunch(p, platform) {
   if (p.launch.status !== "known") return false;
-  if (platform === "windows") return Boolean(p.launch.windows?.appId);
+  if (platform === "windows") return Boolean(p.launch.windows?.appId) || Object.hasOwn(WINDOWS_PORTABLE_NAMES, p.slug);
   if (platform === "mac") return Boolean(p.launch.mac?.bundleId);
   return false;
 }
