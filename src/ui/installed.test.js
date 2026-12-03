@@ -123,7 +123,7 @@ test("matches a product whose slug is also an object property name only by its o
 const NOVAKEY_FOLDER = "C:\\Users\\ana\\AppData\\Local\\Programs\\NovaKey";
 
 test("finds NovaKey on Windows from the portable folder the launcher installs it in", () => {
-  const installed = detectInstalled(catalog.products, [program("NovaKey", "0.3.7", NOVAKEY_FOLDER)]);
+  const installed = detectInstalled(catalog.products, [program("NovaKey", "0.3.7", NOVAKEY_FOLDER)], "windows");
 
   assert.deepEqual(installed, { novakey: { version: "0.3.7", location: NOVAKEY_FOLDER } });
 });
@@ -134,11 +134,22 @@ test("does not take a macOS app named NovaKey with another bundle id for NovaKey
     macApp("NovaKey", "9.0.0", "/Applications/Other.app", "com.novakey.inputmethod.helper"),
   ];
 
-  assert.deepEqual(detectInstalled(catalog.products, apps), {});
+  assert.deepEqual(detectInstalled(catalog.products, apps, "mac"), {});
+});
+
+// On macOS the shell sends "" as the bundle id of an app without
+// CFBundleIdentifier, so an empty id alone does not mean a Windows entry.
+test("does not take a macOS app named NovaKey without a bundle id for NovaKey", () => {
+  const apps = [
+    macApp("NovaKey", "9.0.0", "/Applications/NovaKey.app", ""),
+    macApp("NovaKey 1.0", "1.0", "/Users/ana/Applications/NovaKey 1.0.app", ""),
+  ];
+
+  assert.deepEqual(detectInstalled(catalog.products, apps, "mac"), {});
 });
 
 test("does not take NovaKey's portable folder for another product", () => {
-  assert.deepEqual(detectInstalled([novapad, nmtr, novapdf], [program("NovaKey", "0.3.7", NOVAKEY_FOLDER)]), {});
+  assert.deepEqual(detectInstalled([novapad, nmtr, novapdf], [program("NovaKey", "0.3.7", NOVAKEY_FOLDER)], "windows"), {});
 });
 
 // The same path the app takes: the bundled novasuite snapshot, detection, then the card.
@@ -147,7 +158,7 @@ function appsWithPrograms(programs, filter = "all", platform = null, versions = 
     snapshot: catalog,
     state: { filter, query: "" },
     versions,
-    installed: detectInstalled(catalog.products, programs),
+    installed: detectInstalled(catalog.products, programs, platform),
     platform,
     themeChoice: "system",
   });
@@ -227,7 +238,7 @@ test("macOS: NovaKey's and NovaClipboard's cards go from Installing to Installed
       invoke: (command) => (command === "install_product" ? new Promise((resolve) => (finishInstall = resolve)) : Promise.resolve()),
       listen: async () => () => {},
       onChange: () => {},
-      onInstalled: async () => (installed = detectInstalled(catalog.products, programs)),
+      onInstalled: async () => (installed = detectInstalled(catalog.products, programs, "mac")),
     });
     const cardNow = () =>
       card(
