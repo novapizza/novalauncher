@@ -274,7 +274,10 @@ is in `src-tauri/src/install/` (NOV-071).
   `%LOCALAPPDATA%\Programs\<app>`.
 - **Where apps go on macOS.** The `.app` from a `.dmg` or `.zip` is copied to
   `/Applications`, or to `~/Applications` when `/Applications` cannot be
-  written. `.pkg` releases are not installed (they need admin rights).
+  written. `~/Applications` is only used when `HOME` is an absolute path,
+  the same rule installed-app detection follows, so a finished install is
+  always in a folder the launcher reads. `.pkg` releases are not installed
+  (they need admin rights).
 - **Quarantine on macOS.** The launcher does not set the
   `com.apple.quarantine` attribute on its downloads or on the installed app.
   Reason: before the app is moved into place, the launcher already runs the

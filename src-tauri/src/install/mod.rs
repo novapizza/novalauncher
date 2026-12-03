@@ -107,6 +107,8 @@ mod tests;
 
 pub use github::{release_notes_payload, repo_releases};
 pub use system::RealSystem;
+#[cfg(any(target_os = "macos", test))]
+pub use system::mac_app_folders;
 
 /// Name of the progress event sent to the UI (see the module docs).
 pub const PROGRESS_EVENT: &str = "install-progress";

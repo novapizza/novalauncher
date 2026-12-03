@@ -318,16 +318,9 @@ fn mac_app_entry(info_plist: &[u8], app_path: &std::path::Path) -> Option<Progra
 }
 
 /// The folders macOS apps are installed in: for all users, and for this user.
+/// The install engine places apps by the same rule (NOV-190).
 #[cfg(any(target_os = "macos", test))]
-fn mac_app_folders(home: Option<&std::ffi::OsStr>) -> Vec<std::path::PathBuf> {
-    let mut folders = vec![std::path::PathBuf::from("/Applications")];
-    // HOME comes from the environment: a relative one would read from the
-    // current folder, so only a rooted path is used.
-    if let Some(home) = home.map(std::path::Path::new).filter(|home| home.has_root()) {
-        folders.push(home.join("Applications"));
-    }
-    folders
-}
+use install::mac_app_folders;
 
 /// Lists the .app bundles at the top of each folder and reads their
 /// Info.plist. The file system is reached only through the two functions
