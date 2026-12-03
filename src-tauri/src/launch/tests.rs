@@ -1,5 +1,6 @@
-use super::{launch_command, open_outcome, LAUNCH_IDS};
+use super::{launch_command, open_outcome, portable_exe, LAUNCH_IDS};
 use crate::install::Os;
+use std::path::Path;
 
 #[test]
 fn launches_a_windows_app_by_its_app_user_model_id() {
@@ -32,6 +33,29 @@ fn refuses_a_product_without_a_launch_id_for_this_os() {
             launch_command(slug, Os::Windows),
             Err(format!("cannot launch {slug}: novasuite has no Windows app id for it")),
         );
+    }
+}
+
+/// NovaKey has no Windows app id: the launcher starts the NovaKey.exe it
+/// installed, at the fixed path its install engine copies the zip to (NOV-190).
+#[test]
+fn launches_a_portable_windows_app_from_the_folder_the_launcher_installed_it_in() {
+    let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+    assert_eq!(portable_exe("novakey", programs), Some(programs.join("NovaKey").join("NovaKey.exe")));
+}
+
+#[test]
+fn has_no_portable_program_for_an_installer_app_or_an_unknown_one() {
+    let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+    for slug in ["novapad", "novaclipboard", "nope", "../novakey"] {
+        assert_eq!(portable_exe(slug, programs), None, "{slug}");
+    }
+}
+
+#[test]
+fn has_no_portable_program_under_a_relative_programs_folder() {
+    for programs in ["", r"AppData\Local\Programs", "Programs"] {
+        assert_eq!(portable_exe("novakey", Path::new(programs)), None, "{programs:?}");
     }
 }
 

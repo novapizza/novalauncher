@@ -116,13 +116,29 @@ test("matches a product whose slug is also an object property name only by its o
   assert.deepEqual(detectInstalled([odd], [program("Odd", "1.0.0")]), { constructor: { version: "1.0.0", location: "" } });
 });
 
+// NovaKey ships for Windows as a portable zip: the engine copies it to
+// %LOCALAPPDATA%\Programs\NovaKey and writes no Uninstall entry, so the shell
+// lists that folder itself, named after it, with NovaKey.exe's version (NOV-190).
+const NOVAKEY_FOLDER = "C:\\Users\\ana\\AppData\\Local\\Programs\\NovaKey";
+
+test("finds NovaKey on Windows from the portable folder the launcher installs it in", () => {
+  const installed = detectInstalled(catalog.products, [program("NovaKey", "0.3.7", NOVAKEY_FOLDER)]);
+
+  assert.deepEqual(installed, { novakey: { version: "0.3.7", location: NOVAKEY_FOLDER } });
+});
+
+test("does not take NovaKey's portable folder for another product", () => {
+  assert.deepEqual(detectInstalled([novapad, nmtr, novapdf], [program("NovaKey", "0.3.7", NOVAKEY_FOLDER)]), {});
+});
+
 // The same path the app takes: the bundled novasuite snapshot, detection, then the card.
-function appsWithPrograms(programs, filter = "all") {
+function appsWithPrograms(programs, filter = "all", platform = null, versions = { novapdf: "0.3.0" }) {
   return renderView("apps", {
     snapshot: catalog,
     state: { filter, query: "" },
-    versions: { novapdf: "0.3.0" },
+    versions,
     installed: detectInstalled(catalog.products, programs),
+    platform,
     themeChoice: "system",
   });
 }
@@ -155,6 +171,33 @@ test("shows NovaFinder, NovaClipboard and NovaKey as installed on macOS from the
   const slugs = [...html.matchAll(/<article class="app-card[^"]*" data-slug="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(slugs.sort(), ["novaclipboard", "novafinder", "novakey"]);
   assert.match(card(html, "novafinder"), /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v1\.2\.0</);
+});
+
+test("shows NovaKey's card on Windows as installed, with Launch, once its portable install is found", () => {
+  const before = card(appsWithPrograms([], "all", "windows", { novakey: "0.3.7" }), "novakey");
+  assert.match(before, /data-action="install"/);
+
+  const html = card(appsWithPrograms([program("NovaKey", "0.3.7", NOVAKEY_FOLDER)], "all", "windows", { novakey: "0.3.7" }), "novakey");
+
+  assert.match(html, /class="status-pill installed">Installed<\/span><\/div><span class="card-version mono"[^>]*>v0\.3\.7</);
+  assert.match(html, /data-action="launch" data-slug="novakey"/);
+  assert.doesNotMatch(html, /data-action="install"/);
+});
+
+test("offers Update on NovaKey's Windows card when its portable install is older than the release", () => {
+  const html = card(appsWithPrograms([program("NovaKey", "0.3.6", NOVAKEY_FOLDER)], "all", "windows", { novakey: "0.3.7" }), "novakey");
+
+  assert.match(html, />Update</);
+  assert.doesNotMatch(html, /data-action="launch"/);
+});
+
+test("keeps Launch off NovaClipboard's card on Windows, where it has no launch data", () => {
+  const html = card(
+    appsWithPrograms([macApp("NovaClipboard", "2.0.1", "/Applications/NovaClipboard.app", "io.haunc.NovaClipboard")], "all", "windows"),
+    "novaclipboard",
+  );
+
+  assert.doesNotMatch(html, /data-action="launch"/);
 });
 
 test("lists NovaQuire under the Installed filter for an existing install", () => {

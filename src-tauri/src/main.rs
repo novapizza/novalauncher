@@ -538,9 +538,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_mac_apps, folder_names, read_info_plist, mac_app_entry, mac_app_folders, product_page_url, program_entry, tray_action,
-        Program, TrayAction, MAX_INFO_PLIST_BYTES,
+        copies_elsewhere, file_version_text, find_mac_apps, find_portable_apps, folder_names, in_app_folders,
+        mac_app_entry, mac_app_folders, mac_bundle_checked_elsewhere, product_page_url, program_entry, read_info_plist,
+        same_windows_path, tray_action, Program, TrayAction, MAX_INFO_PLIST_BYTES,
     };
+    #[cfg(windows)]
+    use super::{exe_product_version, running_exe_paths};
     use std::collections::HashMap;
     use std::ffi::{OsStr, OsString};
     use std::io;
@@ -822,6 +825,118 @@ mod tests {
         std::fs::write(&file, vec![b'x'; MAX_INFO_PLIST_BYTES + 100]).unwrap();
 
         assert_eq!(read_info_plist(&file).unwrap().len(), MAX_INFO_PLIST_BYTES + 1);
+    }
+
+    /// The engine copies NovaKey's portable zip to `%LOCALAPPDATA%\Programs\
+    /// NovaKey` and writes no Uninstall entry, so detection lists that folder
+    /// itself, named after it, for the UI to match (NOV-190).
+    #[test]
+    fn finds_the_portable_app_the_launcher_installed() {
+        let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+        let exe = programs.join("NovaKey").join("NovaKey.exe");
+        let found = find_portable_apps(programs, |path| path == exe, |path| (path == exe).then(|| "0.3.7".to_string()));
+
+        assert_eq!(found, vec![("NovaKey".into(), "0.3.7".into(), lossy(&programs.join("NovaKey")), String::new())]);
+    }
+
+    #[test]
+    fn finds_no_portable_app_whose_program_is_missing() {
+        let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+
+        assert_eq!(find_portable_apps(programs, |_| false, |_| Some("0.3.7".into())), vec![]);
+    }
+
+    #[test]
+    fn keeps_a_portable_app_whose_program_has_no_version_as_empty_text() {
+        let programs = Path::new(r"C:\Users\ana\AppData\Local\Programs");
+        let found = find_portable_apps(programs, |_| true, |_| None);
+
+        assert_eq!(found, vec![("NovaKey".into(), String::new(), lossy(&programs.join("NovaKey")), String::new())]);
+    }
+
+    #[test]
+    fn looks_for_no_portable_app_under_a_relative_programs_folder() {
+        assert_eq!(find_portable_apps(Path::new("Programs"), |_| true, |_| Some("0.3.7".into())), vec![]);
+    }
+
+    /// NovaKey's exe carries the version winresource copies from its
+    /// Cargo.toml (0.3.7 as 0.3.7.0), which its own updater also compares.
+    #[test]
+    fn writes_a_windows_file_version_as_text() {
+        assert_eq!(file_version_text(3, 7 << 16), "0.3.7");
+        assert_eq!(file_version_text((1 << 16) | 10, (2 << 16) | 4), "1.10.2.4");
+        assert_eq!(file_version_text(0, 0), "0.0.0");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_version_of_a_windows_program() {
+        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let version = exe_product_version(&system32.join("kernel32.dll")).expect("kernel32.dll has a version");
+        assert!(version.split('.').all(|part| part.parse::<u32>().is_ok()), "{version}");
+        assert!(version.split('.').count() >= 3, "{version}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_no_version_of_a_file_without_one() {
+        let folder = TempFolder::new("no-version");
+        let file = folder.0.join("NovaKey.exe");
+        std::fs::write(&file, b"not a program").unwrap();
+
+        assert_eq!(exe_product_version(&file), None);
+        assert_eq!(exe_product_version(&folder.0.join("missing.exe")), None);
+    }
+
+    /// The process lister must find a program by its file name, with its
+    /// full path: this test's own process is one.
+    #[cfg(windows)]
+    #[test]
+    fn lists_the_running_copies_of_a_windows_program_with_their_paths() {
+        let me = std::env::current_exe().unwrap();
+        let name = me.file_name().unwrap().to_str().unwrap().to_uppercase();
+        let running = running_exe_paths(&name);
+
+        assert!(running.iter().any(|path| same_windows_path(path, &me)), "{running:?} has {me:?}");
+        assert!(running_exe_paths("no-such-program-nov190.exe").is_empty());
+    }
+
+    #[test]
+    fn compares_windows_paths_ignoring_case() {
+        let ours = Path::new(r"C:\Users\Ana\AppData\Local\Programs\NovaKey\NovaKey.exe");
+        assert!(same_windows_path(Path::new(r"c:\users\ana\appdata\local\programs\novakey\NOVAKEY.EXE"), ours));
+        assert!(!same_windows_path(Path::new(r"C:\Users\Ana\Downloads\NovaKey.exe"), ours));
+    }
+
+    #[test]
+    fn keeps_only_the_running_copies_outside_the_launchers_folder_once_each() {
+        let ours = PathBuf::from(r"C:\Programs\NovaKey\NovaKey.exe");
+        let downloads = PathBuf::from(r"C:\Users\ana\Downloads\NovaKey.exe");
+        let running = vec![ours.clone(), downloads.clone(), downloads.clone()];
+
+        assert_eq!(copies_elsewhere(running, |path| path == ours), vec![lossy(&downloads)]);
+        assert_eq!(copies_elsewhere(vec![ours.clone()], |path| path == ours), Vec::<String>::new());
+    }
+
+    #[test]
+    fn counts_only_an_app_at_the_top_of_an_applications_folder_as_the_launchers() {
+        let folders = vec![PathBuf::from("/Applications"), PathBuf::from("/Users/ana/Applications")];
+        assert!(in_app_folders(Path::new("/Applications/NovaKey.app"), &folders));
+        assert!(in_app_folders(Path::new("/Users/ana/Applications/NovaClipboard.app"), &folders));
+        assert!(!in_app_folders(Path::new("/Users/ana/Downloads/NovaKey.app"), &folders));
+        assert!(!in_app_folders(Path::new("/Applications/Old/NovaKey.app"), &folders));
+    }
+
+    /// Only the apps people downloaded by hand before the launcher installed
+    /// them are checked: NovaKey (portable on Windows; appcast on macOS) and
+    /// NovaClipboard (appcast on macOS). The other apps' installs are unchanged.
+    #[test]
+    fn checks_for_copies_elsewhere_only_for_novakey_and_novaclipboard() {
+        assert_eq!(mac_bundle_checked_elsewhere("novakey"), Some("com.novakey.inputmethod"));
+        assert_eq!(mac_bundle_checked_elsewhere("novaclipboard"), Some("io.haunc.NovaClipboard"));
+        for slug in ["novapad", "lumia", "novafinder", "nope"] {
+            assert_eq!(mac_bundle_checked_elsewhere(slug), None, "{slug}");
+        }
     }
 
     #[test]
