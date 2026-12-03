@@ -562,6 +562,28 @@ fn compares_appcast_versions_by_number_not_text() {
 }
 
 #[test]
+fn reads_the_full_archive_enclosure_and_skips_the_delta_enclosures_of_an_item() {
+    // generate_appcast nests delta updates in <sparkle:deltas>, each with its
+    // own <enclosure>, once earlier versions exist. Only the full archive is
+    // installable, wherever the deltas block stands in the item.
+    let full_sig = ed_signature(b"0.6.0 build");
+    let deltas = format!(
+        r#"<sparkle:deltas><enclosure url="https://r2.test/NovaKey0.6.0-0.5.0.delta" sparkle:version="70" sparkle:shortVersionString="0.6.0" sparkle:deltaFrom="69" length="5" type="application/octet-stream" sparkle:edSignature="{}"/></sparkle:deltas>"#,
+        ed_signature(b"delta")
+    );
+    let item = appcast_item("0.6.0", "NovaKey-macos.zip", 10, Some(&full_sig));
+    for (case, item) in [
+        ("deltas after", item.replace("</item>", &format!("{deltas}</item>"))),
+        ("deltas before", item.replace("<enclosure", &format!("{deltas}<enclosure"))),
+    ] {
+        let asset = read_appcast(&appcast(&[item])).unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(asset.url, url("https://r2.test/NovaKey-macos.zip"), "{case}");
+        assert_eq!(asset.length, Some(10), "{case}");
+        assert_eq!(asset.hash, ed25519_hash(&full_sig), "{case}");
+    }
+}
+
+#[test]
 fn refuses_an_appcast_item_without_an_ed_signature() {
     let text = appcast(&[appcast_item("0.6.0", "NovaClipboard-0.6.0.dmg", 10, None)]);
     let result = read_appcast(&text);
