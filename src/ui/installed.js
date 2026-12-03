@@ -38,7 +38,9 @@ function isProgramOf(displayName, productName) {
 // from the shell. On macOS they are [CFBundleName, CFBundleShortVersionString,
 // path of the .app, CFBundleIdentifier]; Windows has no bundle id (""). A
 // portable app's folder comes as [folder name, its program's version, folder, ""].
-export function detectInstalled(products, programs) {
+// platform: "windows", "mac", … (refresh.js platformFromUserAgent); the
+// portable folder names are matched only on Windows.
+export function detectInstalled(products, programs, platform) {
   const entries = (Array.isArray(programs) ? programs : []).filter(
     (entry) => Array.isArray(entry) && entry.length === 4 && entry.every(isText),
   );
@@ -48,9 +50,11 @@ export function detectInstalled(products, programs) {
     const bundleId = p.launch.mac?.bundleId;
     const renamed = Object.hasOwn(WINDOWS_PRODUCT_NAMES, p.slug) ? WINDOWS_PRODUCT_NAMES[p.slug] : [];
     const names = productName ? [productName, ...renamed] : [];
-    // Only a Windows entry (no bundle id) can be the portable folder; on macOS
-    // NovaKey is matched by its bundle id alone.
-    const portable = Object.hasOwn(WINDOWS_PORTABLE_NAMES, p.slug) ? WINDOWS_PORTABLE_NAMES[p.slug] : null;
+    // Only on Windows can an entry be the portable folder. On macOS an app
+    // without CFBundleIdentifier also comes with "" as its id, so NovaKey is
+    // matched there by its bundle id alone.
+    const portable =
+      platform === "windows" && Object.hasOwn(WINDOWS_PORTABLE_NAMES, p.slug) ? WINDOWS_PORTABLE_NAMES[p.slug] : null;
     const match = entries.find(
       ([name, , , id]) =>
         (bundleId && id === bundleId) ||

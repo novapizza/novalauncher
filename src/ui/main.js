@@ -389,7 +389,7 @@ const versionRefresher = createVersionRefresher(refreshLater);
 const detectLater = oneAtATime(async () => {
   const programs = await invoke("installed_programs");
   if (!Array.isArray(programs)) return; // Not running in the shell: keep the cache.
-  const fresh = detectInstalled(catalog.products, programs);
+  const fresh = detectInstalled(catalog.products, programs, platform);
   if (JSON.stringify(fresh) === JSON.stringify(installed)) return;
   installed = fresh;
   saveInstalledCache(storage, installed);
