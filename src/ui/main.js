@@ -16,6 +16,7 @@ import {
 } from "./refresh.js";
 import { detectInstalled, loadInstalledCache, saveInstalledCache } from "./installed.js";
 import { createInstaller, oneAtATime } from "./install.js";
+import { copiesElsewhereNotice } from "./elsewhere.js";
 import { createChangelogs } from "./changelog.js";
 import { createNewsFeed } from "./news.js";
 import { createAutoUpdateTrigger, readAutoUpdate, saveAutoUpdate, startAutoUpdates } from "./autoupdate.js";
@@ -60,8 +61,23 @@ const installer = createInstaller({
     else speedTest.check();
     render();
   },
-  onInstalled: () => detectLater(),
+  // After a first install, a copy run by hand from another folder is pointed
+  // out, after the card has switched to the installed app (not awaited).
+  onInstalled: async (slug, { update } = {}) => {
+    await detectLater();
+    if (!update) showCopiesElsewhere(slug);
+  },
 });
+
+// Long enough to read a path.
+const ELSEWHERE_TOAST_MS = 12_000;
+
+async function showCopiesElsewhere(slug) {
+  const product = catalog.products.find((p) => p.slug === slug);
+  if (!product) return;
+  const notice = await copiesElsewhereNotice({ invoke, product });
+  if (notice) showToast(notice, ELSEWHERE_TOAST_MS);
+}
 // Release notes are read only when View Changelog is pressed or Home is shown.
 const changelogs = createChangelogs({ invoke, onChange: () => render() });
 // GitHub releases are read only when the News & Changelog page is shown.
@@ -171,11 +187,11 @@ function chooseTheme(choice) {
 }
 
 let toastTimer;
-function showToast(message) {
+function showToast(message, duration = 3000) {
   toast.textContent = message;
   toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toast.hidden = true), 3000);
+  toastTimer = setTimeout(() => (toast.hidden = true), duration);
 }
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");

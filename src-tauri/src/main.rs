@@ -111,7 +111,177 @@ fn read_installed_programs() -> Vec<Program> {
             ));
         }
     }
+    use install::System;
+    match install::RealSystem.programs_dir() {
+        Ok(folder) => programs.extend(find_portable_apps(&folder, std::path::Path::is_file, exe_product_version)),
+        Err(error) => eprintln!("novalauncher: could not look for portable apps: {error}"),
+    }
     programs
+}
+
+/// The portable Windows apps the install engine copied to `<programs>\<folder>`
+/// (NOV-190). They have no Uninstall entry, so each one whose program is
+/// there is listed as a [`Program`] named after its folder, with the version
+/// of its program and the folder as its location. `is_file` and
+/// `exe_version` reach the disk, so tests run on any OS.
+#[cfg(any(windows, test))]
+fn find_portable_apps(
+    programs: &std::path::Path,
+    is_file: impl Fn(&std::path::Path) -> bool,
+    exe_version: impl Fn(&std::path::Path) -> Option<String>,
+) -> Vec<Program> {
+    install::PRODUCTS
+        .iter()
+        .filter_map(|product| {
+            let portable = product.windows?.portable?;
+            let exe = launch::portable_exe(product.slug, programs).filter(|exe| is_file(exe))?;
+            let folder = exe.parent()?.to_string_lossy().into_owned();
+            Some((portable.folder.to_string(), exe_version(&exe).unwrap_or_default(), folder, String::new()))
+        })
+        .collect()
+}
+
+/// A Windows version resource's numbers as text: `major.minor.patch`, and
+/// `.build` only when it is not 0 (winresource writes `0.3.7` as `0.3.7.0`).
+#[cfg(any(windows, test))]
+fn file_version_text(most: u32, least: u32) -> String {
+    let (major, minor, patch, build) = (most >> 16, most & 0xffff, least >> 16, least & 0xffff);
+    if build == 0 {
+        format!("{major}.{minor}.{patch}")
+    } else {
+        format!("{major}.{minor}.{patch}.{build}")
+    }
+}
+
+/// The product version in a program's version resource, or none when it has
+/// no readable one. NovaKey's is its Cargo.toml version (winresource), the
+/// one its own updater compares with the release.
+#[cfg(windows)]
+fn exe_product_version(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
+    };
+    const FIXED_INFO_SIGNATURE: u32 = 0xFEEF_04BD;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let root: [u16; 2] = [u16::from(b'\\'), 0];
+    // SAFETY: every pointer passed is to a live, NUL-terminated or correctly
+    // sized buffer owned here; the fixed info is copied out of `data` before
+    // `data` is dropped, after its size and signature are checked.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut());
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let mut info: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        if VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0
+            || info.is_null()
+            || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+        {
+            return None;
+        }
+        let fixed = std::ptr::read_unaligned(info.cast::<VS_FIXEDFILEINFO>());
+        (fixed.dwSignature == FIXED_INFO_SIGNATURE)
+            .then(|| file_version_text(fixed.dwProductVersionMS, fixed.dwProductVersionLS))
+    }
+}
+
+/// The full paths of the running processes whose program file is named
+/// `exe_name` (case ignored). A process whose path cannot be read (it ended
+/// meanwhile, or runs as another user) is left out.
+#[cfg(windows)]
+fn running_exe_paths(exe_name: &str) -> Vec<std::path::PathBuf> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let wanted = exe_name.to_lowercase();
+    let mut paths = Vec::new();
+    // SAFETY: the snapshot handle is checked and closed; the entry is a
+    // zeroed PROCESSENTRY32W with its size set, as the API requires.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            eprintln!("novalauncher: could not list running programs: {}", std::io::Error::last_os_error());
+            return paths;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let name = &entry.szExeFile;
+            let name = String::from_utf16_lossy(&name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())]);
+            if name.to_lowercase() == wanted {
+                paths.extend(process_image_path(entry.th32ProcessID));
+            }
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    paths
+}
+
+/// The full path of a running process's program, or none when it cannot be
+/// opened for that query.
+#[cfg(windows)]
+fn process_image_path(process_id: u32) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut buffer = vec![0u16; 32_768];
+    let mut size = buffer.len() as u32;
+    // SAFETY: the handle is checked and closed; the buffer holds `size` units.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
+        if process.is_null() {
+            return None;
+        }
+        let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut size) != 0;
+        CloseHandle(process);
+        read.then(|| std::ffi::OsString::from_wide(&buffer[..size as usize]).into())
+    }
+}
+
+/// Windows paths name the same file whatever their letter case.
+#[cfg(any(windows, test))]
+fn same_windows_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+/// The running copies that are not the launcher's own install, each once.
+#[cfg(any(windows, target_os = "macos", test))]
+fn copies_elsewhere(
+    running: Vec<std::path::PathBuf>,
+    is_ours: impl Fn(&std::path::Path) -> bool,
+) -> Vec<String> {
+    let mut copies: Vec<String> = Vec::new();
+    for path in running.into_iter().filter(|path| !is_ours(path)) {
+        let path = path.to_string_lossy().into_owned();
+        if !copies.contains(&path) {
+            copies.push(path);
+        }
+    }
+    copies
+}
+
+/// The copies of NovaKey still running from another folder than the one the
+/// launcher installed it in (NOV-190). Other apps have no portable install.
+#[cfg(windows)]
+fn read_running_elsewhere(slug: &str) -> Result<Vec<String>, String> {
+    use install::System;
+    let programs = install::RealSystem.programs_dir()?;
+    let Some(ours) = launch::portable_exe(slug, &programs) else {
+        return Ok(Vec::new());
+    };
+    let name = ours.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(copies_elsewhere(running_exe_paths(&name), |path| same_windows_path(path, &ours)))
 }
 
 /// An Info.plist is a few KB; a larger file is not read (NOV-002 caps reads).
@@ -229,6 +399,74 @@ fn read_info_plist(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
         .take(MAX_INFO_PLIST_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// The bundle id of a macOS app checked for copies running outside the
+/// Applications folders after a first install: the apps published as Sparkle
+/// appcasts (NovaKey, NovaClipboard), which people downloaded and ran by hand
+/// before the launcher could install them (NOV-190). None for the others.
+#[cfg(any(target_os = "macos", test))]
+fn mac_bundle_checked_elsewhere(slug: &str) -> Option<&'static str> {
+    let mac = install::PRODUCTS.iter().find(|product| product.slug == slug)?.mac?;
+    mac.sparkle_key.map(|_| mac.bundle_id)
+}
+
+/// An app the install engine placed: at the top of one of the Applications
+/// folders, where detection reads it.
+#[cfg(any(target_os = "macos", test))]
+fn in_app_folders(app: &std::path::Path, folders: &[std::path::PathBuf]) -> bool {
+    app.parent().is_some_and(|parent| folders.iter().any(|folder| folder == parent))
+}
+
+/// The running copies of NovaKey or NovaClipboard whose .app is not at the
+/// top of /Applications or ~/Applications. `ps` gives each process's
+/// executable path; its .app's Info.plist must carry the product's bundle id.
+#[cfg(target_os = "macos")]
+fn read_running_elsewhere(slug: &str) -> Result<Vec<String>, String> {
+    let Some(bundle_id) = mac_bundle_checked_elsewhere(slug) else {
+        return Ok(Vec::new());
+    };
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-axo", "comm="])
+        .output()
+        .map_err(|error| format!("could not list running apps: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("could not list running apps: ps exited with {}", output.status));
+    }
+    let is_product = |app: &std::path::Path| {
+        read_info_plist(&app.join("Contents").join("Info.plist"))
+            .ok()
+            .and_then(|bytes| mac_app_entry(&bytes, app))
+            .is_some_and(|(_, _, _, id)| id == bundle_id)
+    };
+    let apps = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| selfupdate::mac_bundle_of(std::path::Path::new(line.trim())))
+        .filter(|app| app.has_root() && is_product(app))
+        .collect();
+    let folders = mac_app_folders(std::env::var_os("HOME").as_deref());
+    Ok(copies_elsewhere(apps, |app| in_app_folders(app, &folders)))
+}
+
+/// Not built for other systems: nothing is installed there.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn read_running_elsewhere(_slug: &str) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
+}
+
+/// After a first install, the paths of copies of the app still running from
+/// another folder than the launcher's (NOV-190): `invoke('running_elsewhere',
+/// { productId })` resolves to a list of paths, empty for apps not checked,
+/// and rejects for an unknown product. On a blocking thread, as it lists
+/// processes.
+#[tauri::command]
+async fn running_elsewhere(product_id: String) -> Result<Vec<String>, String> {
+    if !install::PRODUCTS.iter().any(|product| product.slug == product_id) {
+        return Err(format!("unknown product {product_id:?}"));
+    }
+    tauri::async_runtime::spawn_blocking(move || read_running_elsewhere(&product_id))
+        .await
+        .map_err(|error| format!("looking for running copies stopped unexpectedly: {error}"))?
 }
 
 /// Detection covers Windows and macOS; elsewhere no program is reported.
@@ -519,6 +757,7 @@ fn main() {
             first_paint,
             set_update_badge,
             installed_programs,
+            running_elsewhere,
             install_product,
             cancel_install,
             pause_install,

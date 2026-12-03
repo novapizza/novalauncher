@@ -297,6 +297,16 @@ is in `src-tauri/src/install/` (NOV-071).
   with its version and a **Launch** button instead of Install. From then on
   the card follows what that lookup finds: an app it cannot find gets its
   Install button back.
+- **A copy run from somewhere else.** People downloaded NovaKey and
+  NovaClipboard by hand before the launcher could install them, so after a
+  first install (not an update) of one of them the launcher looks for copies
+  of it still running from another folder: on Windows a `NovaKey.exe` that is
+  not `%LOCALAPPDATA%\Programs\NovaKey\NovaKey.exe`, on macOS a running `.app`
+  with the app's bundle id that is not at the top of `/Applications` or
+  `~/Applications`. If it finds one, a message names its path and asks the
+  user to quit that copy and press Launch to start the installed one. It
+  only reads the process list (`ps` on macOS); it never stops a program.
+  Other apps are not checked.
 - **On failure.** Nothing is installed: a download that fails a check is
   deleted, and the temp folder is removed in every case. The card shows
   **Install failed** with a short message (the full text is in its tooltip)
@@ -366,6 +376,14 @@ or followed by a version (`NovaPad` or `NovaPad 1.6.18`). Its card then shows
 in the pill's tooltip), offers **Launch** or **Update** instead of Install
 (see "Launching and updating apps"), and is listed under the **Installed**
 filter.
+
+Portable apps: NovaKey ships for Windows as a zip with a single program and
+no installer. The launcher copies it to `%LOCALAPPDATA%\Programs\NovaKey`,
+and nothing writes an Uninstall entry for it, so the launcher also looks in
+that folder: when `NovaKey.exe` is there, NovaKey counts as installed, with
+the product version in the exe's version resource (the version NovaKey's
+own updater compares) and that folder as its location. A copy of NovaKey
+kept anywhere else is not found.
 
 Renamed apps: NovaQuire (slug `novapdf`) shipped as NovaPDF until novapdf
 0.2.2, and its installer lists it under its current product name. novasuite
@@ -446,9 +464,14 @@ version read from the release manifest (NOV-081):
   launch id for this computer's OS (the Windows `appId` or the macOS
   `bundleId`). An installed app without one gets no Launch button (Update is
   still offered when it is out of date). On Windows that is NovaFinder and
-  NovaClipboard (macOS only) and NovaKey (its portable exe has no app id);
-  the shell also refuses them with "novasuite has no Windows app id". On
-  Linux, or an OS the launcher does not recognise, no card shows Launch.
+  NovaClipboard (macOS only); the shell also refuses them with "novasuite
+  has no Windows app id". On Linux, or an OS the launcher does not
+  recognise, no card shows Launch.
+- **NovaKey on Windows** has no app id either, but the launcher knows where
+  it put it: Launch starts `%LOCALAPPDATA%\Programs\NovaKey\NovaKey.exe`
+  directly (from that folder, with no arguments). The path is built in the
+  shell from the compiled install table; the webview only sends the slug.
+  If the exe is missing, the launcher shows "could not start" with its path.
 - **Unconfirmed on Windows: NovaProxy and NovaQuire.** Their cards show
   Launch on Windows like the other apps with launch data. The ids they use,
   `dev.novaproxy.app` and `io.novapdf.app` (NovaQuire's slug is still
@@ -471,13 +494,10 @@ two Applications folders) is read after first paint, on a background
 thread, and again each time the window gets focus or becomes visible. The
 cards are redrawn only when the result changes.
 
-Known gap: NovaKey ships for Windows, but novasuite only has its macOS
-bundle id (it leaves out a platform whose id is not known). The launcher has
-no Windows product name to match, so on Windows NovaKey never shows as
-installed and keeps its Install button, even when installed. Matching on the
-display name instead would be a guess, so it is not done. It shows as
-installed once novasuite adds its `launch.windows` ids and `npm run sync` is
-run.
+NovaKey on Windows: novasuite only has its macOS bundle id, so the launcher
+finds it through the folder it installs it in (see "Portable apps" under
+"Installed apps") rather than through the registry (NOV-190). Before that,
+its card went back to Install right after a finished install.
 
 ## Home page
 
