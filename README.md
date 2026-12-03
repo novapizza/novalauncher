@@ -383,7 +383,8 @@ and nothing writes an Uninstall entry for it, so the launcher also looks in
 that folder: when `NovaKey.exe` is there, NovaKey counts as installed, with
 the product version in the exe's version resource (the version NovaKey's
 own updater compares) and that folder as its location. A copy of NovaKey
-kept anywhere else is not found.
+kept anywhere else is not found. This folder match applies only on Windows;
+on macOS NovaKey still counts as installed only by its bundle id.
 
 Renamed apps: NovaQuire (slug `novapdf`) shipped as NovaPDF until novapdf
 0.2.2, and its installer lists it under its current product name. novasuite

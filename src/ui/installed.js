@@ -48,9 +48,14 @@ export function detectInstalled(products, programs) {
     const bundleId = p.launch.mac?.bundleId;
     const renamed = Object.hasOwn(WINDOWS_PRODUCT_NAMES, p.slug) ? WINDOWS_PRODUCT_NAMES[p.slug] : [];
     const names = productName ? [productName, ...renamed] : [];
-    if (Object.hasOwn(WINDOWS_PORTABLE_NAMES, p.slug)) names.push(WINDOWS_PORTABLE_NAMES[p.slug]);
+    // Only a Windows entry (no bundle id) can be the portable folder; on macOS
+    // NovaKey is matched by its bundle id alone.
+    const portable = Object.hasOwn(WINDOWS_PORTABLE_NAMES, p.slug) ? WINDOWS_PORTABLE_NAMES[p.slug] : null;
     const match = entries.find(
-      ([name, , , id]) => (bundleId && id === bundleId) || names.some((known) => isProgramOf(name, known)),
+      ([name, , , id]) =>
+        (bundleId && id === bundleId) ||
+        names.some((known) => isProgramOf(name, known)) ||
+        (portable !== null && id === "" && isProgramOf(name, portable)),
     );
     if (match) installed[p.slug] = { version: cleanVersion(match[1]), location: match[2] };
   }
