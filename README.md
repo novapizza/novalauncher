@@ -300,16 +300,6 @@ is in `src-tauri/src/install/` (NOV-071).
   with its version and a **Launch** button instead of Install. From then on
   the card follows what that lookup finds: an app it cannot find gets its
   Install button back.
-- **A copy run from somewhere else.** People downloaded NovaKey and
-  NovaClipboard by hand before the launcher could install them, so after a
-  first install (not an update) of one of them the launcher looks for copies
-  of it still running from another folder: on Windows a `NovaKey.exe` that is
-  not `%LOCALAPPDATA%\Programs\NovaKey\NovaKey.exe`, on macOS a running `.app`
-  with the app's bundle id that is not at the top of `/Applications` or
-  `~/Applications`. If it finds one, a message names its path and asks the
-  user to quit that copy and press Launch to start the installed one. It
-  only reads the process list (`ps` on macOS); it never stops a program.
-  Other apps are not checked.
 - **On failure.** Nothing is installed: a download that fails a check is
   deleted, and the temp folder is removed in every case. The card shows
   **Install failed** with a short message (the full text is in its tooltip)

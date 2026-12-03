@@ -137,23 +137,6 @@ test("shows success and refreshes installed-app detection once the install resol
   assert.deepEqual(installed, ["novapad"]);
 });
 
-test("tells the detection run after an install whether it was a first install or an update", async () => {
-  const seen = [];
-  const { shell, installer } = setup({ onInstalled: (slug, how) => seen.push([slug, how]) });
-  installer.install("novakey");
-  installer.install("novapad", { update: true });
-  await tick();
-
-  shell.calls[0].resolve();
-  shell.calls[1].resolve();
-  await tick();
-
-  assert.deepEqual(seen, [
-    ["novakey", { update: false }],
-    ["novapad", { update: true }],
-  ]);
-});
-
 test("marks every state of an update as an update, so the card can word it as one", async () => {
   const { shell, installer } = setup();
   installer.install("novapad", { update: true });
