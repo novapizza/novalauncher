@@ -96,13 +96,78 @@ pub fn is_newer(current: &Version, remote: &Version) -> bool {
 /// or none. The updater installs over the folder holding the executable
 /// unless it is in such a bundle, so a bare binary (as `npm run build`
 /// makes) must never install: it would replace the folder it sits in.
-#[cfg(any(target_os = "macos", test))]
 pub fn mac_bundle_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::ffi::OsStr;
     let macos = exe.parent().filter(|dir| dir.file_name() == Some(OsStr::new("MacOS")))?;
     let contents = macos.parent().filter(|dir| dir.file_name() == Some(OsStr::new("Contents")))?;
     let bundle = contents.parent().filter(|dir| dir.extension() == Some(OsStr::new("app")))?;
     Some(bundle.to_path_buf())
+}
+
+/// The system the launcher runs on, as far as updating in place goes: only
+/// macOS replaces the running bundle where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    MacOs,
+    Other,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else {
+            Platform::Other
+        }
+    }
+}
+
+pub const NOT_AN_APP_BUNDLE: &str = "NovaLauncher is not running from an .app bundle, so it cannot update itself";
+
+/// Shown instead of the updater's "Read-only file system (os error 30)"
+/// (NOV-194). Moving the app is the only fix: from inside the copy, where the
+/// user's real NovaLauncher.app is cannot be known.
+pub const MOVE_TO_APPLICATIONS: &str = "NovaLauncher is running from a read-only location (the disk image, or a \
+temporary copy macOS makes of apps opened from Downloads), so it cannot update itself. To update: \
+1. Quit NovaLauncher. 2. In Finder, drag NovaLauncher.app into the Applications folder. \
+3. Open NovaLauncher from Applications. 4. In Settings, choose Check for updates.";
+
+/// The folder Gatekeeper's App Translocation runs quarantined apps from
+/// (`/private/var/folders/.../T/AppTranslocation/<id>/d/<name>.app`).
+const APP_TRANSLOCATION: &str = "AppTranslocation";
+
+/// Why the copy of NovaLauncher at `exe` cannot update itself in place, or
+/// none when it can. macOS replaces the bundle where it is, writing a backup
+/// folder next to it, so a bundle that Gatekeeper translocated or that sits
+/// on a read-only volume (`on_read_only_volume`, asked about the bundle's
+/// folder) would fail with os error 30. Other systems run an installer.
+pub fn self_update_blocker(
+    platform: Platform,
+    exe: &std::path::Path,
+    on_read_only_volume: impl FnOnce(&std::path::Path) -> bool,
+) -> Option<&'static str> {
+    if platform != Platform::MacOs {
+        return None;
+    }
+    let Some(bundle) = mac_bundle_of(exe) else {
+        return Some(NOT_AN_APP_BUNDLE);
+    };
+    if bundle.components().any(|part| part.as_os_str() == APP_TRANSLOCATION) {
+        return Some(MOVE_TO_APPLICATIONS);
+    }
+    let folder = bundle.parent().unwrap_or(&bundle);
+    on_read_only_volume(folder).then_some(MOVE_TO_APPLICATIONS)
+}
+
+/// Whether `dir` is on a read-only volume: creating a folder in it fails with
+/// os error 30, as the updater's own backup folder would. Any other failure
+/// (no permission, which the updater handles, or a missing folder) is not.
+pub fn on_read_only_volume(dir: &std::path::Path) -> bool {
+    // The probe folder is removed when dropped.
+    match tempfile::Builder::new().prefix(".novalauncher-write-test").tempdir_in(dir) {
+        Ok(_probe) => false,
+        Err(error) => error.kind() == std::io::ErrorKind::ReadOnlyFilesystem,
+    }
 }
 
 /// An update found by a check: the plugin's `Update`, or a fake in tests.
@@ -173,6 +238,9 @@ fn percent(downloaded: u64, total: Option<u64>) -> Option<u64> {
 const MIB: u64 = 1024 * 1024;
 const NO_FEED: &str = "This build of NovaLauncher has no update feed.";
 const NOTHING_FOUND: &str = "No launcher update to install. Check for updates first.";
+/// How the updater's error names EROFS on macOS. The whole text, as Windows
+/// uses os error 30 for a read fault.
+const READ_ONLY_OS_ERROR: &str = "Read-only file system (os error 30)";
 
 /// The self-update state, and the update the last check found. Pure: the
 /// commands below drive it and do the network and install work.
@@ -301,8 +369,11 @@ impl<P: Offer> Machine<P> {
     }
 
     /// Takes back an update whose install failed, so it can be tried again.
+    /// A read-only volume the check did not catch gets the steps, not the
+    /// os error.
     pub fn install_failed(&mut self, offer: P, bytes: Option<Vec<u8>>, error: String) -> String {
-        let message = format!("Could not install the launcher update: {error}");
+        let reason = if error.contains(READ_ONLY_OS_ERROR) { MOVE_TO_APPLICATIONS } else { &error };
+        let message = format!("Could not install the launcher update: {reason}");
         self.pending = Some(offer);
         self.bytes = bytes;
         self.state = State::Error { message: message.clone() };
@@ -344,12 +415,10 @@ fn announce(app: &tauri::AppHandle, updates: &SelfUpdate) {
 /// installed app) is returned as text.
 async fn find_update(app: &tauri::AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    #[cfg(target_os = "macos")]
-    {
-        let exe = std::env::current_exe().map_err(|error| format!("could not find the running app: {error}"))?;
-        if mac_bundle_of(&exe).is_none() {
-            return Err("NovaLauncher is not running from an .app bundle, so it cannot update itself".into());
-        }
+    let exe = std::env::current_exe().map_err(|error| format!("could not find the running app: {error}"))?;
+    if let Some(reason) = self_update_blocker(Platform::current(), &exe, on_read_only_volume) {
+        eprintln!("novalauncher: cannot update the launcher in place at {}", exe.display());
+        return Err(reason.into());
     }
     let updater = app
         .updater_builder()
@@ -423,6 +492,7 @@ pub async fn install_launcher_update(app: tauri::AppHandle, updates: tauri::Stat
         None => update.download_and_install(|_, _| {}, || {}).await,
     };
     if let Err(error) = result {
+        eprintln!("novalauncher: launcher update install failed: {error}");
         let message = updates.lock().install_failed(update, bytes, error.to_string());
         announce(&app, &updates);
         return Err(message);
