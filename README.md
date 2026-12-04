@@ -944,8 +944,27 @@ the repository:
 
 The full list, with every name, is in "Releasing the launcher" below.
 
-Make a key pair just for the launcher:
-`npx @tauri-apps/cli signer generate -w ~/.tauri/novalauncher.key`.
+Make a key pair just for the launcher, outside the repository and its
+worktrees, and add it to the repository's GitHub secrets:
+
+```sh
+cargo tauri signer generate -w ~/.tauri/novalauncher.key   # or: npx @tauri-apps/cli signer generate ...
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/novalauncher.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD               # prompts for the value
+gh secret set NOVALAUNCHER_UPDATER_PUBKEY < ~/.tauri/novalauncher.key.pub
+```
+
+- `signer generate` asks for the password at a prompt. Do not pass it with
+  `-p`, which leaves it in the shell history. Do not use `--ci` (also turned
+  on when the `CI` environment variable is set): it skips the prompt.
+- `gh secret set` reads each value from the file or the prompt, so neither
+  the key nor the password is on the command line.
+- Keep the private key file and the password somewhere safe (a password
+  manager): the secrets cannot be read back from GitHub.
+
+The public key is not put in `tauri.conf.json`: the build takes it from
+`NOVALAUNCHER_UPDATER_PUBKEY` (see "Build-time settings").
+
 Installed copies trust only the key they were built with, so a lost private
 key means those copies can no longer update.
 
