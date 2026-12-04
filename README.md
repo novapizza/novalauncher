@@ -781,6 +781,26 @@ It uses Tauri's updater, `tauri-plugin-updater` 2.14.1, as NovaQuire does
   - **macOS:** the plugin replaces the `.app` bundle in place, then the
     launcher restarts into it. It asks for an admin password when the
     bundle's folder needs one.
+  - **macOS, from a read-only location** (NOV-194): a quarantined app
+    opened from Downloads or a disk image can run from a temporary
+    read-only copy macOS makes (Gatekeeper's App Translocation, under
+    `/private/var/folders/.../AppTranslocation/.../d/`), or from the
+    read-only disk image itself. It cannot update itself there: the
+    install would fail with `Read-only file system (os error 30)`, and it
+    would not update the user's real copy anyway. The check sees this
+    before anything is downloaded and ends in `error`, and Settings >
+    Launcher updates shows the steps instead of the os error. An install
+    that still fails with os error 30 shows the same steps. The steps are:
+    1. Quit NovaLauncher.
+    2. In Finder, drag NovaLauncher.app into the Applications folder.
+    3. Open NovaLauncher from Applications.
+    4. In Settings, choose **Check for updates**.
+
+    A copy in /Applications, or in any writable folder such as Downloads
+    once macOS no longer translocates it, updates in place as before.
+    The read-only test creates and removes an empty folder next to the
+    bundle; only a read-only volume (os error 30) stops the update, so a
+    folder that needs an admin password is left to the updater as before.
   - **While a Nova app installs** (the install engine is running), the
     install is refused with a message, because installing quits the
     launcher.
