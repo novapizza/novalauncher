@@ -4,7 +4,10 @@ use semver::Version;
 use serde_json::json;
 use tauri_plugin_updater::RemoteRelease;
 
-use super::{feed_settings, is_newer, mac_bundle_of, plugin_config, Machine, Offer, State};
+use super::{
+    feed_settings, is_newer, mac_bundle_of, on_read_only_volume, plugin_config, self_update_blocker, Machine, Offer,
+    Platform, State, MOVE_TO_APPLICATIONS, NOT_AN_APP_BUNDLE,
+};
 
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -76,6 +79,92 @@ fn a_mac_executable_outside_an_app_bundle_has_none() {
     ] {
         assert_eq!(mac_bundle_of(Path::new(exe)), None, "{exe}");
     }
+}
+
+// --- macOS: where the running copy can update itself (NOV-194) ---
+
+/// The read-only answer the filesystem would give for any folder, and the
+/// folders it was asked about.
+fn volume(read_only: bool) -> (impl FnOnce(&Path) -> bool, std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>>) {
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = asked.clone();
+    let probe = move |dir: &Path| {
+        log.borrow_mut().push(dir.to_path_buf());
+        read_only
+    };
+    (probe, asked)
+}
+
+const TRANSLOCATED_EXE: &str =
+    "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/AppTranslocation/6B1D2E3F-0A1B-4C5D-8E9F-A0B1C2D3E4F5/d/NovaLauncher.app/Contents/MacOS/novalauncher";
+
+#[test]
+fn a_translocated_mac_copy_cannot_update_itself_and_gets_the_steps() {
+    let (probe, asked) = volume(false);
+    assert_eq!(self_update_blocker(Platform::MacOs, Path::new(TRANSLOCATED_EXE), probe), Some(MOVE_TO_APPLICATIONS));
+    assert!(asked.borrow().is_empty(), "a translocated copy needs no write test");
+}
+
+#[test]
+fn a_mac_copy_in_applications_updates_itself_as_before() {
+    let (probe, asked) = volume(false);
+    let exe = Path::new("/Applications/NovaLauncher.app/Contents/MacOS/novalauncher");
+    assert_eq!(self_update_blocker(Platform::MacOs, exe, probe), None);
+    assert_eq!(*asked.borrow(), vec![PathBuf::from("/Applications")]);
+}
+
+#[test]
+fn a_mac_copy_moved_out_of_quarantine_in_downloads_updates_itself() {
+    let (probe, _) = volume(false);
+    let exe = Path::new("/Users/ana/Downloads/NovaLauncher.app/Contents/MacOS/novalauncher");
+    assert_eq!(self_update_blocker(Platform::MacOs, exe, probe), None);
+}
+
+#[test]
+fn a_mac_copy_on_a_read_only_volume_cannot_update_itself_and_gets_the_steps() {
+    let (probe, asked) = volume(true);
+    let exe = Path::new("/Volumes/NovaLauncher 0.2.0/NovaLauncher.app/Contents/MacOS/novalauncher");
+    assert_eq!(self_update_blocker(Platform::MacOs, exe, probe), Some(MOVE_TO_APPLICATIONS));
+    assert_eq!(*asked.borrow(), vec![PathBuf::from("/Volumes/NovaLauncher 0.2.0")]);
+}
+
+#[test]
+fn a_mac_executable_outside_an_app_bundle_still_cannot_update_itself() {
+    let (probe, asked) = volume(false);
+    let exe = Path::new("/Users/ana/novalauncher/src-tauri/target/release/novalauncher");
+    assert_eq!(self_update_blocker(Platform::MacOs, exe, probe), Some(NOT_AN_APP_BUNDLE));
+    assert!(asked.borrow().is_empty());
+}
+
+#[test]
+fn other_systems_update_as_before_whatever_the_path() {
+    for exe in [TRANSLOCATED_EXE, "C:\\Program Files\\NovaLauncher\\novalauncher.exe", "/usr/bin/novalauncher"] {
+        let (probe, asked) = volume(true);
+        assert_eq!(self_update_blocker(Platform::Other, Path::new(exe), probe), None, "{exe}");
+        assert!(asked.borrow().is_empty(), "{exe}");
+    }
+}
+
+#[test]
+fn the_steps_say_to_move_the_app_to_applications_and_open_it_again() {
+    for step in ["Quit NovaLauncher", "drag NovaLauncher.app into the Applications folder", "Open NovaLauncher from Applications", "Check for updates"] {
+        assert!(MOVE_TO_APPLICATIONS.contains(step), "{step}");
+    }
+}
+
+#[test]
+fn a_writable_folder_is_not_on_a_read_only_volume_and_is_left_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!on_read_only_volume(dir.path()));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the write test left something behind");
+}
+
+#[test]
+fn a_missing_folder_is_not_reported_as_read_only() {
+    // Only a read-only volume (os error 30) stops the update before it starts;
+    // any other failure is left to the updater, as before.
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!on_read_only_volume(&dir.path().join("missing")));
 }
 
 // --- version comparison ---
@@ -356,6 +445,15 @@ fn an_unreachable_feed_ends_in_an_error_state_and_can_be_checked_again() {
 }
 
 #[test]
+fn a_check_from_a_copy_that_cannot_update_itself_shows_the_steps() {
+    let machine = checked(Err(MOVE_TO_APPLICATIONS.into()));
+    assert_eq!(
+        machine.state(),
+        &State::Error { message: format!("Could not check for launcher updates: {MOVE_TO_APPLICATIONS}") }
+    );
+}
+
+#[test]
 fn a_second_check_while_one_runs_is_not_started() {
     let mut machine = Machine::<FakeOffer>::new(true);
     assert!(machine.begin_check());
@@ -493,6 +591,18 @@ fn a_failed_install_ends_in_an_error_and_keeps_the_update() {
     let (offer, bytes) = machine.begin_install(false).unwrap();
     let error = machine.install_failed(offer, bytes, "the installer could not start".into());
     assert_eq!(error, "Could not install the launcher update: the installer could not start");
+    assert_eq!(machine.state(), &State::Error { message: error });
+    assert_eq!(machine.begin_install(false).unwrap(), (NEW, Some(vec![1, 2, 3])));
+}
+
+#[test]
+fn an_install_that_fails_on_a_read_only_volume_shows_the_steps_not_the_os_error() {
+    // The error the M3 Mac reported, for a copy the check did not catch.
+    let raw = "Read-only file system (os error 30) at path \"/private/var/folders/zz/T/AppTranslocation/6B1D/d/tauri_current_appQxZ\"";
+    let mut machine = downloaded();
+    let (offer, bytes) = machine.begin_install(false).unwrap();
+    let error = machine.install_failed(offer, bytes, raw.into());
+    assert_eq!(error, format!("Could not install the launcher update: {MOVE_TO_APPLICATIONS}"));
     assert_eq!(machine.state(), &State::Error { message: error });
     assert_eq!(machine.begin_install(false).unwrap(), (NEW, Some(vec![1, 2, 3])));
 }
