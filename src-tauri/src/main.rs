@@ -319,13 +319,14 @@ async fn installed_programs() -> Result<Vec<Program>, String> {
 
 /// Installs a Nova product from its release manifest (NOV-071). Contract, for
 /// the UI: `invoke('install_product', { productId })` resolves when the app is
-/// installed and rejects with a message; progress arrives as
-/// `install-progress` events `{ productId, state, percent?, downloadedBytes?,
-/// totalBytes?, bytesPerSecond?, message? }`.
+/// installed and rejects with a message, or with `{ kind, exitCode, message }`
+/// for an installer Windows security software probably blocked; progress
+/// arrives as `install-progress` events `{ productId, state, percent?,
+/// downloadedBytes?, totalBytes?, bytesPerSecond?, message? }`.
 /// Details in `install/mod.rs`. Async and on a blocking thread, so a download
 /// never holds up the window or first paint.
 #[tauri::command]
-async fn install_product(app: tauri::AppHandle, product_id: String) -> Result<(), String> {
+async fn install_product(app: tauri::AppHandle, product_id: String) -> Result<(), serde_json::Value> {
     use tauri::Emitter;
     let os = install::Os::current().ok_or("install is only supported on Windows and macOS")?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -345,7 +346,7 @@ async fn install_product(app: tauri::AppHandle, product_id: String) -> Result<()
     })
     .await
     .map_err(|error| format!("install stopped unexpectedly: {error}"))?
-    .map_err(|error| error.to_string())
+    .map_err(|error| install::rejection(&error))
 }
 
 /// Cancels a running install (NOV-103): `invoke('cancel_install', { productId })`.
