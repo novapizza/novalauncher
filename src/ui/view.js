@@ -110,9 +110,11 @@ const installButton = (slug, label, verb = INSTALL, iconName = "download") =>
 function installParts(p, install, verb = INSTALL) {
   if (install?.state === "done") return ["", `<span class="install-status success" role="status">${verb.done}</span>`];
   if (install?.state === "error") {
-    const full = `${verb.failed}: ${install.message}`;
+    const blocked = install.kind === BLOCKED_BY_SECURITY;
+    const message = blocked ? blockedBySecurityText(install.exitCode) : install.message;
+    const shown = blocked ? message : shorten(message, MAX_ERROR_CHARS);
     return [
-      `<span class="install-status error" role="alert" title="${esc(full)}">${verb.failed}: ${esc(shorten(install.message, MAX_ERROR_CHARS))}</span>`,
+      `<span class="install-status error" role="alert" title="${esc(`${verb.failed}: ${message}`)}">${verb.failed}: ${esc(shown)}</span>`,
       installButton(p.slug, "Retry", verb, "rotate"),
     ];
   }
@@ -122,6 +124,14 @@ function installParts(p, install, verb = INSTALL) {
 
 // Both parts in one place, for the Downloads & updates cards.
 const installAction = (p, install, verb = INSTALL) => installParts(p, install, verb).join("");
+
+// NOV-205: an installer that ended with 0xC0000005 was probably stopped by
+// Windows security software. The card says so, without claiming certainty,
+// and how to go on; this text is shown in full, as the steps matter.
+const blockedBySecurityText = (exitCode) =>
+  `Windows security software (SmartScreen or Defender antimalware, file reputation) probably blocked the installer (exit code ${exitCode}). ` +
+  "Check Windows Security > Protection history and allow the file, or download the installer and run it yourself.";
+const BLOCKED_BY_SECURITY = "blocked-by-security";
 
 // Loading: the variant's own button, a spinner for its icon and the -ing
 // label; disabled, so it cannot be pressed twice.

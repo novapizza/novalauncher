@@ -28,6 +28,19 @@ function errorMessage(error) {
   return text || "Install failed.";
 }
 
+// NOV-205: the engine rejects with { kind, exitCode, message } when the
+// installer ended with 0xC0000005, which security software probably caused.
+const BLOCKED_BY_SECURITY = "blocked-by-security";
+const EXIT_CODE = /^0x[0-9A-Fa-f]{8}$/;
+
+// The error state of a failed install. Only a known kind with a well-formed
+// exit code is kept, as the card puts the exit code in its text.
+function failure(error) {
+  const state = { state: "error", message: errorMessage(error) };
+  if (error?.kind !== BLOCKED_BY_SECURITY || !EXIT_CODE.test(error.exitCode ?? "")) return state;
+  return { ...state, kind: error.kind, exitCode: error.exitCode };
+}
+
 // invoke/listen: window.__TAURI__ core.invoke and event.listen.
 // onChange: the states changed, redraw. onInstalled(slug): look for installed
 // apps again; may return a promise that settles when that lookup is done.
@@ -90,7 +103,7 @@ export function createInstaller({ invoke, listen, onChange, onInstalled }) {
       // A cancelled install is not a failure: the card offers its button again,
       // and auto-update leaves the app alone, as it has a state.
       if (cancelled.delete(slug)) return set(slug, { state: "cancelled" });
-      return set(slug, { state: "error", message: errorMessage(error) });
+      return set(slug, failure(error));
     }
     running.delete(slug);
     delete speeds[slug];

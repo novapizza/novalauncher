@@ -8,12 +8,12 @@ use std::fs;
 use std::io::{Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use reqwest::Url;
 
-use super::System;
+use super::{RunError, System};
 
 pub struct RealSystem;
 
@@ -83,6 +83,14 @@ pub fn check_signer(signer: Option<&str>, publishers: &[&str]) -> Result<(), Str
         }
         None => Err("could not read the signer".into()),
     }
+}
+
+/// An installer's exit status as the result of [`System::run`].
+pub fn exit_result(status: ExitStatus) -> Result<(), RunError> {
+    if status.success() {
+        return Ok(());
+    }
+    Err(RunError { exit_code: status.code().map(i64::from), detail: format!("the installer ended with {status}") })
 }
 
 /// The first `mount-point` in `hdiutil attach -plist` output.
@@ -246,17 +254,12 @@ impl System for RealSystem {
         PathBuf::from(root).join("System32")
     }
 
-    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), String> {
-        let status = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .status()
-            .map_err(|error| format!("could not start {}: {error}", program.display()))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("the installer ended with {status}"))
-        }
+    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), RunError> {
+        let status = Command::new(program).args(args).stdin(Stdio::null()).status().map_err(|error| RunError {
+            exit_code: None,
+            detail: format!("could not start {}: {error}", program.display()),
+        })?;
+        exit_result(status)
     }
 
     fn programs_dir(&self) -> Result<PathBuf, String> {

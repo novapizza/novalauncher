@@ -13,7 +13,10 @@
 //!   every URL, file name, switch and expected signer comes from the compiled
 //!   table and the release manifest, never from the webview.
 //! - Resolves (no value) once the app is installed. Rejects with a message
-//!   string on any failure. It runs on a background thread, so it never holds
+//!   string on any failure, except one: when the installer ended with
+//!   0xC0000005 ([`InstallError::SecurityBlocked`], NOV-205) it rejects with
+//!   `{ kind: "blocked-by-security", exitCode: "0xC0000005", message }`
+//!   ([`rejection`]). It runs on a background thread, so it never holds
 //!   up the window.
 //! - A second call for a product that is still installing is rejected at once
 //!   and sends no event, so the running install's events stay consistent.
@@ -178,6 +181,9 @@ pub enum InstallError {
     HashMismatch,
     Signature(String),
     Install(String),
+    /// The installer (this file name) ended with 0xC0000005, which Windows
+    /// security software stopping it probably caused (NOV-205).
+    SecurityBlocked(String),
     /// The user cancelled the install before its installer ran.
     Cancelled,
     /// Pause, resume or cancel for a product that is not being installed.
@@ -207,6 +213,12 @@ impl std::fmt::Display for InstallError {
                 write!(f, "signature check failed: {detail}; the download was deleted")
             }
             InstallError::Install(detail) => write!(f, "install failed: {detail}"),
+            InstallError::SecurityBlocked(file) => write!(
+                f,
+                "{file}: the installer was stopped with exit code {}; \
+                 Windows security software (SmartScreen or Defender) probably blocked it",
+                access_violation_text()
+            ),
             InstallError::Cancelled => write!(f, "the install was cancelled; the download was deleted"),
             InstallError::NotRunning(id) => write!(f, "{id} is not being installed"),
             InstallError::Installing(id) => {
@@ -218,6 +230,56 @@ impl std::fmt::Display for InstallError {
                  an older version never replaces a newer one"
             ),
         }
+    }
+}
+
+/// Why [`System::run`] failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunError {
+    /// The program's exit code; `None` when it could not be started.
+    pub exit_code: Option<i64>,
+    /// Text that can be shown to the user.
+    pub detail: String,
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+/// NTSTATUS STATUS_ACCESS_VIOLATION. A silent installer that Windows security
+/// software (SmartScreen, Defender file reputation) stops can end with it (NOV-205).
+const ACCESS_VIOLATION: u32 = 0xC000_0005;
+/// The `kind` of an [`InstallError::SecurityBlocked`] rejection.
+const SECURITY_BLOCKED_KIND: &str = "blocked-by-security";
+
+fn access_violation_text() -> String {
+    format!("0x{ACCESS_VIOLATION:08X}")
+}
+
+/// Windows exit codes reach us signed (`ExitStatus::code`) or unsigned.
+fn is_access_violation(exit_code: i64) -> bool {
+    exit_code == i64::from(ACCESS_VIOLATION) || exit_code == i64::from(ACCESS_VIOLATION as i32)
+}
+
+/// The error for an installer (`file_name`) that `System::run` reports failed.
+fn installer_failed(file_name: &str, error: RunError) -> InstallError {
+    match error.exit_code {
+        Some(code) if is_access_violation(code) => InstallError::SecurityBlocked(file_name.to_owned()),
+        _ => InstallError::Install(format!("{file_name}: {error}")),
+    }
+}
+
+/// What `install_product` rejects with (see the module docs).
+pub fn rejection(error: &InstallError) -> serde_json::Value {
+    match error {
+        InstallError::SecurityBlocked(_) => serde_json::json!({
+            "kind": SECURITY_BLOCKED_KIND,
+            "exitCode": access_violation_text(),
+            "message": error.to_string(),
+        }),
+        _ => serde_json::json!(error.to_string()),
     }
 }
 
@@ -634,7 +696,7 @@ pub trait System {
     /// Windows: the System32 folder (msiexec.exe).
     fn system32(&self) -> PathBuf;
     /// Runs a program without a shell and waits; fails on a non-zero exit.
-    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), String>;
+    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), RunError>;
     /// Windows: `%LOCALAPPDATA%\Programs`.
     fn programs_dir(&self) -> Result<PathBuf, String>;
     /// macOS: mounts a disk image read-only under `mount_root`; returns the mount point.
@@ -1562,7 +1624,7 @@ fn download_and_install(
             })?;
             let (program, args) = installer_command(exe_installer, &file, &system.system32())?;
             control.start_installing(report)?;
-            system.run(&program, &args).map_err(|error| InstallError::Install(format!("{}: {error}", asset.file_name)))
+            system.run(&program, &args).map_err(|error| installer_failed(&asset.file_name, error))
         }
         Package::WindowsZip { portable, publishers } => {
             let dir = extract_zip(system, &file, work)?;

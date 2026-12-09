@@ -243,6 +243,39 @@ test("error: shortens a long message and keeps the whole text in its tooltip", (
   assert.match(html, new RegExp(`class="install-status error"[^>]*title="Install failed: ${message}"`));
 });
 
+// NOV-205: an installer that ended with 0xC0000005 was probably stopped by
+// Windows security software; the card says so, in full, and how to go on.
+const BLOCKED = {
+  state: "error",
+  kind: "blocked-by-security",
+  exitCode: "0xC0000005",
+  message: "NovaPad-Setup-1.7.0.exe: the installer was stopped with exit code 0xC0000005; Windows security software (SmartScreen or Defender) probably blocked it",
+};
+const BLOCKED_TEXT =
+  "Windows security software (SmartScreen or Defender antimalware, file reputation) probably blocked the installer (exit code 0xC0000005). " +
+  "Check Windows Security &gt; Protection history and allow the file, or download the installer and run it yourself.";
+
+test("error: blocked by security software says what probably happened and what to do, in full, and offers Retry", () => {
+  const html = installCard(BLOCKED);
+
+  assert.ok(html.includes(`role="alert" title="Install failed: ${BLOCKED_TEXT}">Install failed: ${BLOCKED_TEXT}</span>`), html);
+  assert.match(html, /<button class="btn btn-primary" type="button" data-action="install" data-slug="novapad"[^>]*><svg class="icon" data-icon="rotate"[^>]*>.*?<\/svg>Retry</);
+  assert.doesNotMatch(html, /…/);
+});
+
+test("error: a failed update blocked by security software is worded as an update", () => {
+  const html = installedCard({ latest: "1.7.0", install: { ...BLOCKED, update: true } });
+
+  assert.ok(html.includes(`>Update failed: ${BLOCKED_TEXT}</span>`), html);
+});
+
+test("error: any other failure keeps the engine's message", () => {
+  const html = installCard({ state: "error", message: "NovaPad-Setup-1.7.0.exe: the installer ended with exit code: 2" });
+
+  assert.match(html, />Install failed: NovaPad-Setup-1\.7\.0\.exe: the installer ended with exit code: 2</);
+  assert.doesNotMatch(html, /Windows security|Protection history/);
+});
+
 // install.js clears "done" once detection has looked again; until then an
 // installed app keeps the success status next to its detected version.
 test("installed after success: shows the detected install with its version, and no button until detection ends", () => {
