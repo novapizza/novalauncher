@@ -306,6 +306,16 @@ is in `src-tauri/src/install/` (NOV-071).
   and a **Retry** button. On macOS a failed signature check is reported
   while the card says "Installing", as it runs on the copy about to be
   moved into place.
+- **Installer blocked by Windows security (exit code 0xC0000005).** When the
+  Windows installer ends with 0xC0000005 (an access violation), the card
+  says that Windows security software (SmartScreen or Defender antimalware,
+  on file reputation) probably blocked it, and shows the exit code (NOV-205).
+  The launcher cannot be sure, so the card does not claim it. To go on,
+  open Windows Security > Virus & threat protection > Protection history,
+  find the blocked installer and allow it, then press **Retry**. Or download
+  the installer from the app's release page and run it yourself. Every
+  other exit code keeps the engine's message; the hash, signature and
+  publisher checks are the same in both cases.
 
 ### Pinned signers and current gaps
 
