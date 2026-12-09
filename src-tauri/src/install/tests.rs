@@ -16,6 +16,8 @@ use reqwest::Url;
 use sha2::Digest as _;
 
 use super::github::{github_changelog, release_tags, repo_releases};
+#[cfg(windows)]
+use super::system::exit_result;
 use super::system::{check_signer, check_signing_identity, codesign_verify_args, parse_mount_point};
 use super::*;
 
@@ -210,7 +212,7 @@ struct Fake {
     /// When set, the signer a trusted signature names: `verify_authenticode`
     /// then runs the real `check_signer` instead of returning `authenticode`.
     signer: Option<&'static str>,
-    run_result: Result<(), String>,
+    run_result: Result<(), RunError>,
     zip_files: Vec<(String, Vec<u8>)>,
     dmg_app: Option<&'static str>,
     /// The Info.plist of the app in the disk image.
@@ -368,7 +370,7 @@ impl System for Fake {
         PathBuf::from(r"C:\Windows\System32")
     }
 
-    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), String> {
+    fn run(&self, program: &Path, args: &[OsString]) -> Result<(), RunError> {
         self.log("run".into());
         self.runs.borrow_mut().push((program.to_path_buf(), args.to_vec()));
         self.run_result.clone()
@@ -1882,10 +1884,91 @@ fn reports_a_manifest_that_cannot_be_fetched() {
 #[test]
 fn reports_an_installer_that_fails_and_still_cleans_up() {
     let mut fake = nsis_fake();
-    fake.run_result = Err("exit code 2".into());
+    fake.run_result = Err(exit_error(Some(2)));
     let (result, _) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
     assert!(matches!(result, Err(InstallError::Install(_))), "{result:?}");
     assert!(fake.temp_is_empty());
+}
+
+/// A `run` failure as `RealSystem` words it; `None` is a program that could
+/// not be started.
+fn exit_error(exit_code: Option<i64>) -> RunError {
+    let detail = match exit_code {
+        Some(code) => format!("the installer ended with exit code: {code}"),
+        None => "could not start NovaPad-Setup-1.6.18.exe: access is denied".into(),
+    };
+    RunError { exit_code, detail }
+}
+
+// NOV-205: 0xC0000005 (STATUS_ACCESS_VIOLATION), seen when Windows security
+// software (SmartScreen, Defender file reputation) stops a silent installer.
+#[test]
+fn reports_an_installer_ended_with_0xc0000005_as_blocked_by_security_software() {
+    for code in [-1_073_741_819_i64, 3_221_225_477_i64] {
+        let mut fake = nsis_fake();
+        fake.run_result = Err(exit_error(Some(code)));
+        let (result, events) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+        assert_eq!(result, Err(InstallError::SecurityBlocked("NovaPad-Setup-1.6.18.exe".into())), "code {code}");
+        let calls = fake.calls();
+        let authenticode = calls.iter().position(|call| call.starts_with("authenticode")).unwrap();
+        let run = calls.iter().position(|call| call == "run").unwrap();
+        assert!(authenticode < run, "{calls:?}");
+        assert!(fake.temp_is_empty());
+        assert!(matches!(events.last(), Some(Progress::Error(message)) if message.contains("0xC0000005")), "{events:?}");
+    }
+}
+
+#[test]
+fn keeps_the_installer_failed_message_for_every_other_exit_code() {
+    for code in [Some(0), Some(1), Some(2), Some(-1), Some(5), Some(0xC000_0006), Some(-1_073_741_818), None] {
+        let mut fake = nsis_fake();
+        fake.run_result = Err(exit_error(code));
+        let (result, _) = install_on(&fake, nsis_product(), Os::Windows, Arch::X64);
+        let expected = format!("NovaPad-Setup-1.6.18.exe: {}", exit_error(code).detail);
+        assert_eq!(result, Err(InstallError::Install(expected)), "code {code:?}");
+    }
+}
+
+#[test]
+fn security_blocked_message_names_the_file_and_exit_code_and_claims_no_certainty() {
+    let message = InstallError::SecurityBlocked("NovaPad-Setup-1.7.0.exe".into()).to_string();
+    assert_eq!(
+        message,
+        "NovaPad-Setup-1.7.0.exe: the installer was stopped with exit code 0xC0000005; \
+         Windows security software (SmartScreen or Defender) probably blocked it"
+    );
+}
+
+#[test]
+fn rejection_gives_the_ui_the_blocked_kind_and_exit_code() {
+    let error = InstallError::SecurityBlocked("NovaPad-Setup-1.7.0.exe".into());
+    assert_eq!(
+        rejection(&error),
+        serde_json::json!({ "kind": "blocked-by-security", "exitCode": "0xC0000005", "message": error.to_string() })
+    );
+}
+
+#[test]
+fn rejection_of_every_other_error_is_its_message() {
+    for error in [InstallError::Install("NovaPad-Setup-1.7.0.exe: the installer ended with exit code: 2".into()), InstallError::HashMismatch] {
+        assert_eq!(rejection(&error), serde_json::json!(error.to_string()));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_real_exit_status_keeps_its_code_and_the_current_message() {
+    use std::os::windows::process::ExitStatusExt as _;
+    use std::process::ExitStatus;
+    assert_eq!(exit_result(ExitStatus::from_raw(0)), Ok(()));
+    assert_eq!(
+        exit_result(ExitStatus::from_raw(2)),
+        Err(RunError { exit_code: Some(2), detail: "the installer ended with exit code: 2".into() })
+    );
+    assert_eq!(
+        exit_result(ExitStatus::from_raw(0xC000_0005)),
+        Err(RunError { exit_code: Some(-1_073_741_819), detail: "the installer ended with exit code: 0xc0000005".into() })
+    );
 }
 
 #[test]

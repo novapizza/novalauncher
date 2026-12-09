@@ -203,6 +203,45 @@ test("shows the message of an Error the shell rejects with", async () => {
   assert.equal(installer.states().novapad.message, "install stopped unexpectedly");
 });
 
+// NOV-205: the engine rejects with { kind, exitCode, message } when the
+// installer ended with 0xC0000005, which security software probably caused.
+const BLOCKED_MESSAGE =
+  "NovaPad-Setup-1.7.0.exe: the installer was stopped with exit code 0xC0000005; Windows security software (SmartScreen or Defender) probably blocked it";
+
+test("keeps the blocked-by-security kind and exit code the shell rejects with", async () => {
+  const { shell, installer, installed } = setup();
+  installer.install("novapad");
+  await tick();
+
+  shell.calls[0].reject({ kind: "blocked-by-security", exitCode: "0xC0000005", message: BLOCKED_MESSAGE });
+  await tick();
+
+  assert.deepEqual(installer.states().novapad, {
+    state: "error",
+    message: BLOCKED_MESSAGE,
+    kind: "blocked-by-security",
+    exitCode: "0xC0000005",
+  });
+  assert.deepEqual(installed, []);
+});
+
+test("keeps only the message of a rejection with an unknown kind or a malformed exit code", async () => {
+  for (const rejection of [
+    { kind: "something-else", exitCode: "0xC0000005", message: "boom" },
+    { kind: "blocked-by-security", exitCode: "<b>5</b>", message: "boom" },
+    { kind: "blocked-by-security", message: "boom" },
+  ]) {
+    const { shell, installer } = setup();
+    installer.install("novapad");
+    await tick();
+
+    shell.calls[0].reject(rejection);
+    await tick();
+
+    assert.deepEqual(installer.states().novapad, { state: "error", message: "boom" }, JSON.stringify(rejection));
+  }
+});
+
 test("does not start a second install of a product while one runs", async () => {
   const { shell, installer } = setup();
 
